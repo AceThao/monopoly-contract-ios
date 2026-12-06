@@ -78,6 +78,10 @@ function owner(store, propertyId) {
   assert.equal(store.me.color, "blue");
   assert.equal(store.db.seats.filter((item) => !item.removed).length, 1);
   store.leave();
+  store.createTable(code);
+  assert.equal(store.table.code, code);
+  assert.equal(store.db.seats.filter((item) => !item.removed).length, 1);
+  store.leave();
   store.join(code, "Cam", "blue");
   assert.equal(fails(() => store.join(code, "Player", "blue")), "That color is taken.");
   assert.equal(store.me.displayName, "Cam");

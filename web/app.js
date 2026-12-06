@@ -30,6 +30,8 @@
     joinName: "",
     joinColor: "red",
     looking: false,
+    joinMiss: false,
+    inLobby: false,
     lastChatCount: -1,
   };
   let lastPlaying = false;
@@ -168,28 +170,47 @@
   }
 
   let lookTimer = null;
+  let joinRev = 0;
   function lookUpTable() {
     clearTimeout(lookTimer);
     const code = ui.joinCode;
     if (code.length !== 4) {
       ui.looking = false;
+      ui.joinMiss = false;
+      joinRev = 0;
       return;
     }
     ui.looking = true;
-    lookTimer = setTimeout(function () {
-      TableSync.getTable(code).then(function (remote) {
-        if (ui.joinCode !== code) return;
-        ui.looking = false;
-        if (remote) {
-          store.installSlice(remote.slice);
-          if (!store.table || store.table.code === remote.slice.table.code) store.roomRev = remote.rev;
-        }
-        render();
-      }).catch(function () {
-        if (ui.joinCode === code) ui.looking = false;
-      });
-    }, 250);
+    lookTimer = setTimeout(function () { refreshJoinCode(code); }, 250);
   }
+
+  function refreshJoinCode(code) {
+    const asked = code || ui.joinCode;
+    if (asked.length !== 4 || store.playing) return;
+    TableSync.getTable(asked).then(function (remote) {
+      if (ui.joinCode !== asked || store.playing) return;
+      const open = remote && (remote.slice.seats || []).some(function (seat) { return !seat.removed; });
+      const miss = !open;
+      const rev = open ? remote.rev : 0;
+      const changed = ui.looking || ui.joinMiss !== miss || (open && rev !== joinRev);
+      ui.looking = false;
+      ui.joinMiss = miss;
+      if (open && rev !== joinRev) {
+        joinRev = rev;
+        store.installSlice(remote.slice);
+        if (!store.table || store.table.code === remote.slice.table.code) store.roomRev = remote.rev;
+      }
+      if (!open) joinRev = 0;
+      if (changed) render();
+    }).catch(function () {
+      if (ui.joinCode !== asked) return;
+      ui.looking = false;
+    });
+  }
+
+  setInterval(function () {
+    if (!store.playing && ui.joinCode.length === 4) refreshJoinCode(ui.joinCode);
+  }, 1000);
 
   function toggle(list, id) {
     const index = list.indexOf(id);
@@ -259,6 +280,7 @@
     if (!playing && lastPlaying) {
       stopTick();
       ui.tabState = freshTabState();
+      ui.inLobby = false;
       resetGateFields();
     }
     lastPlaying = playing;
@@ -292,8 +314,10 @@
   }
 
   function view(playing) {
-    const nodes = [playing ? shell() : gate()];
-    if (playing) {
+    const nodes = [playing && ui.inLobby ? lobby() : (playing ? shell() : gate())];
+    if (playing && ui.inLobby) {
+      if (ui.confirmLeave) nodes.push(activeDialog());
+    } else if (playing) {
       if (ui.showPhone) nodes.push(phoneSheet());
       if (ui.showAdd) nodes.push(addSheet());
       tabSheets().forEach((sheet) => nodes.push(sheet));
@@ -343,10 +367,20 @@
           const typed = ui.startCode.trim();
           if (typed) {
             const existing = await TableSync.getTable(typed);
-            if (existing) throw new GameError("That code is already used.");
+            const open = existing && (existing.slice.seats || []).some(function (seat) { return !seat.removed; });
+            if (open) throw new GameError("That code is already used.");
           }
           store.roomRev = 0;
           store.createTable(ui.startCode);
+          await TableSync.settled();
+          if (!store.table) throw new GameError(store.banner || "That code is already used.");
+          const live = await TableSync.getTable(store.table.code);
+          const same = live && live.slice && live.slice.table && live.slice.table.id === store.table.id;
+          if (!same) {
+            store.dropTable();
+            throw new GameError("Other phones cannot see this table yet.");
+          }
+          ui.inLobby = true;
         });
       })
     );
@@ -356,7 +390,7 @@
     return el("div", { class: "card" },
       el("h2", { class: "h3", text: "Join a table" }),
       labeled("Code", textInput("gate-join-code", ui.joinCode, (value) => { ui.joinCode = value.toUpperCase().slice(0, 4); lookUpTable(); }, { autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
-      el("p", { class: "fine", text: ui.looking ? "Looking for that table." : store.preview(ui.joinCode) }),
+      el("p", { class: "fine", text: joinHint() }),
       labeled("Name", textInput("gate-join-name", ui.joinName, (value) => { ui.joinName = value; }, { placeholder: store.account?.username || "Player" })),
       el("div", { class: "label", text: "Color" }),
       colorGrid(ui.joinColor, store.takenColors(ui.joinCode), (name) => { ui.joinColor = name; }),
@@ -364,10 +398,13 @@
         const name = ui.joinName || (store.account ? store.account.username : "");
         runAsync(async () => {
           const remote = await TableSync.getTable(ui.joinCode);
-          if (!remote) throw new GameError("No table uses that code.");
+          const open = remote && (remote.slice.seats || []).some(function (seat) { return !seat.removed; });
+          if (!open) throw new GameError("No table uses that code.");
           store.installSlice(remote.slice);
           store.roomRev = remote.rev;
           store.join(ui.joinCode, name, ui.joinColor);
+          await TableSync.settled();
+          ui.inLobby = true;
         });
       })
     );
@@ -409,6 +446,31 @@
     }, kids);
   }
 
+  function joinHint() {
+    if (ui.joinCode.trim().length !== 4) return store.preview(ui.joinCode);
+    if (ui.looking) return "Looking for that table.";
+    if (ui.joinMiss) return "No table uses that code.";
+    return store.preview(ui.joinCode);
+  }
+
+  function lobby() {
+    return el("div", { class: "shell" },
+      el("div", { class: "content", "data-scroll": "lobby" }, el("div", { class: "pad-lg" },
+        el("p", { class: "kicker", text: "LOBBY" }),
+        el("h1", { class: "h-large", text: store.table ? store.table.code : "" }),
+        el("p", { class: "muted", text: "Share this code. Anyone with it can sit down. The code stays taken while someone is still here, and it can be used again after everyone leaves." }),
+        el("div", { class: "card" },
+          el("h2", { class: "h3", text: "Sitting down" }),
+          store.seated.length
+            ? store.seated.map((seat) => el("div", { class: "row" }, dot(seat.color), el("span", { class: "name", text: seat.displayName })))
+            : el("p", { class: "muted", text: "Nobody is sitting down yet." })
+        ),
+        green("Enter the table", () => { ui.inLobby = false; render(); }),
+        ghost("Leave game", () => { ui.confirmLeave = true; render(); })
+      ))
+    );
+  }
+
   function shell() {
     const body = ui.tab === "chat"
       ? chatView()
@@ -424,6 +486,7 @@
           el("div", { class: "h2", text: store.table ? store.table.code : "" })
         ),
         el("div", { class: "row" },
+          el("button", { class: "link", text: "Lobby", onclick: () => { ui.inLobby = true; render(); } }),
           el("button", { class: "link", text: "This phone", onclick: () => { ui.showPhone = true; render(); } }),
           el("button", { class: "link danger", text: "Leave game", onclick: () => { ui.confirmLeave = true; render(); } })
         )

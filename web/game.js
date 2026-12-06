@@ -322,7 +322,11 @@
         code = this.freshCode();
       } else {
         code = this.cleanCode(raw);
-        if (this.db.tables.some((item) => item.code === code)) throw new GameError("That code is already used.");
+      }
+      const prior = this.db.tables.find((item) => item.code === code);
+      if (prior) {
+        if (this.codeTaken(code)) throw new GameError("That code is already used.");
+        this.removeTable(prior.id);
       }
       const table = { id: uuid(), code, createdAt: nowIso() };
       this.db.tables.push(table);
@@ -367,6 +371,7 @@
     }
 
     leave() {
+      const tableId = this.table ? this.table.id : null;
       const index = this.db.seats.findIndex((item) => item.id === this.seatId);
       if (index < 0) return;
       this.db.seats[index].removed = true;
@@ -374,6 +379,7 @@
       this.seatId = null;
       this.playing = false;
       this.storage.removeItem(SEAT_KEY);
+      this.shareSlice = tableId ? this.exportSlice(tableId) : null;
       this.save();
     }
 
@@ -1000,7 +1006,7 @@
       for (let n = 0; n < 10; n++) {
         let code = "";
         for (let i = 0; i < 4; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
-        if (!this.db.tables.some((item) => item.code === code)) return code;
+        if (!this.codeTaken(code)) return code;
       }
       throw new GameError("Could not make a code.");
     }
@@ -1144,11 +1150,38 @@
     save(localOnly) {
       if (this.accountToken) this.storage.setItem(ACCOUNT_KEY, this.accountToken);
       try { this.storage.setItem(DB_KEY, JSON.stringify(this.db)); } catch (e) { /* the phone keeps what it can */ }
-      if (!localOnly && this.table && typeof this.afterSave === "function") this.afterSave();
+      const slice = this.shareSlice || (this.table ? this.exportSlice() : null);
+      this.shareSlice = null;
+      if (!localOnly && slice && typeof this.afterSave === "function") this.afterSave(slice);
     }
 
-    exportSlice() {
+    codeTaken(code) {
+      const table = this.db.tables.find((item) => item.code === code);
+      if (!table) return false;
+      return this.db.seats.some((item) => item.tableId === table.id && !item.removed);
+    }
+
+    removeTable(id) {
+      const seatIds = new Set(this.db.seats.filter((item) => item.tableId === id).map((item) => item.id));
+      const listingIds = new Set(this.db.listings.filter((item) => item.tableId === id).map((item) => item.id));
+      this.db.tables = this.db.tables.filter((item) => item.id !== id);
+      for (const key of ["seats", "ownership", "shares", "contracts", "listings", "offers", "agreements", "messages"]) {
+        this.db[key] = this.db[key].filter((item) => item.tableId !== id);
+      }
+      this.db.passes = this.db.passes.filter((item) => !seatIds.has(item.playerId) && !listingIds.has(item.listingId));
+    }
+
+    dropTable() {
       const table = this.table;
+      this.seatId = null;
+      this.playing = false;
+      this.storage.removeItem(SEAT_KEY);
+      if (table) this.removeTable(table.id);
+      this.save(true);
+    }
+
+    exportSlice(tableId) {
+      const table = tableId ? this.db.tables.find((item) => item.id === tableId) : this.table;
       if (!table) return null;
       const id = table.id;
       const pick = (rows) => rows.filter((item) => item.tableId === id);

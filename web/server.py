@@ -52,6 +52,10 @@ class Handler(SimpleHTTPRequestHandler):
             return
         with LOCK:
             room = ROOMS.get(code)
+            if room and not active_seats(room.get("slice")):
+                ROOMS.pop(code, None)
+                write_rooms()
+                room = None
         if not room:
             self.send_json(404, {"error": "No table uses that code."})
             return
@@ -85,20 +89,35 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(400)
             return
         slice_ = public_slice(slice_)
+        seated = active_seats(slice_)
         with LOCK:
             room = ROOMS.get(code)
-            if room is None:
-                if rev != 0:
-                    self.send_json(409, {"rev": 0, "slice": None})
+            room_open = bool(room and active_seats(room.get("slice")))
+            if not seated:
+                if room_open and room["rev"] != rev:
+                    current = {"rev": room["rev"], "slice": room["slice"]}
+                    self.send_json(409, current)
+                    return
+                if room is not None:
+                    ROOMS.pop(code, None)
+                    write_rooms()
+                current = {"rev": 0, "released": True, "slice": slice_}
+            elif room is None or not room_open:
+                if rev != 0 and room is None:
+                    current = {"rev": 0, "released": True, "slice": None}
+                    self.send_json(409, current)
                     return
                 current = {"rev": 1, "slice": slice_}
-            elif room["rev"] != rev:
-                self.send_json(409, {"rev": room["rev"], "slice": room["slice"]})
+                ROOMS[code] = current
+                write_rooms()
+            elif rev == 0 or room["rev"] != rev:
+                current = {"rev": room["rev"], "slice": room["slice"]}
+                self.send_json(409, current)
                 return
             else:
                 current = {"rev": rev + 1, "slice": slice_}
-            ROOMS[code] = current
-            write_rooms()
+                ROOMS[code] = current
+                write_rooms()
         self.send_json(200, current)
 
     def table_code(self):
@@ -118,6 +137,12 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
+
+
+def active_seats(slice_):
+    if not isinstance(slice_, dict):
+        return []
+    return [seat for seat in (slice_.get("seats") or []) if isinstance(seat, dict) and not seat.get("removed")]
 
 
 def public_slice(slice_):
