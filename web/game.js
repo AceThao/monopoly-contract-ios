@@ -805,7 +805,11 @@
         row.stayForId = waitingId;
         changed = true;
       }
-      if (changed) this.save();
+      if (changed) {
+        this.quietSync = true;
+        this.save();
+        this.quietSync = false;
+      }
       return changed;
     }
 
@@ -1137,9 +1141,58 @@
       } catch (e) { /* a bad save starts a fresh table */ }
     }
 
-    save() {
+    save(localOnly) {
       if (this.accountToken) this.storage.setItem(ACCOUNT_KEY, this.accountToken);
       try { this.storage.setItem(DB_KEY, JSON.stringify(this.db)); } catch (e) { /* the phone keeps what it can */ }
+      if (!localOnly && this.table && typeof this.afterSave === "function") this.afterSave();
+    }
+
+    exportSlice() {
+      const table = this.table;
+      if (!table) return null;
+      const id = table.id;
+      const pick = (rows) => rows.filter((item) => item.tableId === id);
+      const seats = pick(this.db.seats);
+      const listings = pick(this.db.listings);
+      const seatIds = new Set(seats.map((item) => item.id));
+      const listingIds = new Set(listings.map((item) => item.id));
+      return JSON.parse(JSON.stringify({
+        table,
+        seats,
+        ownership: pick(this.db.ownership),
+        shares: pick(this.db.shares),
+        contracts: pick(this.db.contracts),
+        listings,
+        offers: pick(this.db.offers),
+        agreements: pick(this.db.agreements),
+        messages: pick(this.db.messages),
+        passes: this.db.passes.filter((item) => seatIds.has(item.playerId) || listingIds.has(item.listingId)),
+      }));
+    }
+
+    installSlice(slice) {
+      if (!slice || !slice.table || !slice.table.id) return;
+      const id = slice.table.id;
+      const oldSeats = new Set(this.db.seats.filter((item) => item.tableId === id).map((item) => item.id));
+      const oldListings = new Set(this.db.listings.filter((item) => item.tableId === id).map((item) => item.id));
+      const drop = (rows) => (rows || []).filter((item) => item.tableId !== id);
+      this.db.tables = this.db.tables.filter((item) => item.id !== id && item.code !== slice.table.code);
+      this.db.tables.push(slice.table);
+      this.db.seats = drop(this.db.seats).concat(slice.seats || []);
+      this.db.ownership = drop(this.db.ownership).concat(slice.ownership || []);
+      this.db.shares = drop(this.db.shares).concat(slice.shares || []);
+      this.db.contracts = drop(this.db.contracts).concat(slice.contracts || []);
+      this.db.listings = drop(this.db.listings).concat(slice.listings || []);
+      this.db.offers = drop(this.db.offers).concat(slice.offers || []);
+      this.db.agreements = drop(this.db.agreements).concat(slice.agreements || []);
+      this.db.messages = drop(this.db.messages).concat(slice.messages || []);
+      this.db.passes = this.db.passes.filter((item) => !oldSeats.has(item.playerId) && !oldListings.has(item.listingId)).concat(slice.passes || []);
+      if (this.seatId && !this.me) {
+        this.seatId = null;
+        this.playing = false;
+        this.storage.removeItem(SEAT_KEY);
+      }
+      this.save(true);
     }
   }
 

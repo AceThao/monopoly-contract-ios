@@ -1,3 +1,5 @@
 xcuserdata/
 DerivedData/
 *.xcuserstate
+.table-sync.json
+__pycache__/

@@ -1,9 +1,10 @@
-const CACHE = "monopoly-contract-2";
+const CACHE = "monopoly-contract-3";
 const FILES = [
   "./",
   "index.html",
   "styles.css",
   "game.js",
+  "sync.js",
   "app.js",
   "manifest.webmanifest",
   "icon-180.png",
@@ -22,6 +23,11 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const path = new URL(event.request.url).pathname;
+  if (path.indexOf("/api/") !== -1) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {

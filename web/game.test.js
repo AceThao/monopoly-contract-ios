@@ -365,4 +365,21 @@ function owner(store, propertyId) {
   assert.equal(counter.obligorName, "Bea");
 }
 
+{
+  const host = new GameStore(memoryStorage());
+  host.register("Ace", "secret");
+  host.createTable("sync");
+  const slice = host.exportSlice();
+  assert.equal(slice.table.code, "SYNC");
+  assert.equal(slice.accounts, undefined);
+  assert.equal(JSON.stringify(slice).includes("secret"), false);
+  const guest = new GameStore(memoryStorage());
+  guest.installSlice(slice);
+  assert.equal(guest.preview("sync"), "Ace");
+  guest.join("sync", "Bea", "blue");
+  host.installSlice(guest.exportSlice());
+  assert.deepEqual(host.seated.map((item) => item.displayName), ["Ace", "Bea"]);
+  assert.equal(host.account.username, "Ace");
+}
+
 console.log("game rules ok");

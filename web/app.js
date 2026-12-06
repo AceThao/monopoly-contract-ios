@@ -1,7 +1,8 @@
 /* Phone screens from MonopolyContract/MonopolyContractApp.swift. */
 (function () {
-  const { Catalog, GameStore, strictInt } = MonopolyContract;
+  const { Catalog, GameStore, GameError, strictInt } = MonopolyContract;
   const store = new GameStore();
+  TableSync.bind(store, function () { render(); });
   const root = document.getElementById("app");
   const tabs = [
     ["market", "Marketplace"],
@@ -28,6 +29,7 @@
     joinCode: "",
     joinName: "",
     joinColor: "red",
+    looking: false,
     lastChatCount: -1,
   };
   let lastPlaying = false;
@@ -156,6 +158,37 @@
     } catch (error) {
       store.banner = error.message || String(error);
     }
+  }
+
+  function runAsync(work) {
+    Promise.resolve().then(work).then(function () { render(); }).catch(function (error) {
+      store.banner = error.message || String(error);
+      render();
+    });
+  }
+
+  let lookTimer = null;
+  function lookUpTable() {
+    clearTimeout(lookTimer);
+    const code = ui.joinCode;
+    if (code.length !== 4) {
+      ui.looking = false;
+      return;
+    }
+    ui.looking = true;
+    lookTimer = setTimeout(function () {
+      TableSync.getTable(code).then(function (remote) {
+        if (ui.joinCode !== code) return;
+        ui.looking = false;
+        if (remote) {
+          store.installSlice(remote.slice);
+          if (!store.table || store.table.code === remote.slice.table.code) store.roomRev = remote.rev;
+        }
+        render();
+      }).catch(function () {
+        if (ui.joinCode === code) ui.looking = false;
+      });
+    }, 250);
   }
 
   function toggle(list, id) {
@@ -304,23 +337,38 @@
     return el("div", { class: "card" },
       el("h2", { class: "h3", text: "Start a table" }),
       labeled("Code", textInput("gate-start", ui.startCode, (value) => { ui.startCode = value.toUpperCase().slice(0, 4); }, { autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
-      el("p", { class: "fine", text: "4 letters or numbers. Leave it blank for a random one." }),
-      green("Create table", () => { run(() => store.createTable(ui.startCode)); render(); })
+      el("p", { class: "fine", text: "4 letters or numbers. Leave it blank for a random one. Another phone or computer joins with that code." }),
+      green("Create table", () => {
+        runAsync(async () => {
+          const typed = ui.startCode.trim();
+          if (typed) {
+            const existing = await TableSync.getTable(typed);
+            if (existing) throw new GameError("That code is already used.");
+          }
+          store.roomRev = 0;
+          store.createTable(ui.startCode);
+        });
+      })
     );
   }
 
   function joinCard() {
     return el("div", { class: "card" },
       el("h2", { class: "h3", text: "Join a table" }),
-      labeled("Code", textInput("gate-join-code", ui.joinCode, (value) => { ui.joinCode = value.toUpperCase().slice(0, 4); }, { autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
-      el("p", { class: "fine", text: store.preview(ui.joinCode) }),
+      labeled("Code", textInput("gate-join-code", ui.joinCode, (value) => { ui.joinCode = value.toUpperCase().slice(0, 4); lookUpTable(); }, { autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
+      el("p", { class: "fine", text: ui.looking ? "Looking for that table." : store.preview(ui.joinCode) }),
       labeled("Name", textInput("gate-join-name", ui.joinName, (value) => { ui.joinName = value; }, { placeholder: store.account?.username || "Player" })),
       el("div", { class: "label", text: "Color" }),
       colorGrid(ui.joinColor, store.takenColors(ui.joinCode), (name) => { ui.joinColor = name; }),
       green("Join table", () => {
         const name = ui.joinName || (store.account ? store.account.username : "");
-        run(() => store.join(ui.joinCode, name, ui.joinColor));
-        render();
+        runAsync(async () => {
+          const remote = await TableSync.getTable(ui.joinCode);
+          if (!remote) throw new GameError("No table uses that code.");
+          store.installSlice(remote.slice);
+          store.roomRev = remote.rev;
+          store.join(ui.joinCode, name, ui.joinColor);
+        });
       })
     );
   }
