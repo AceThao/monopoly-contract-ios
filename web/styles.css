@@ -171,14 +171,22 @@ textarea { min-height: 88px; resize: vertical; }
 .note-line input { flex: 1; min-width: 0; width: auto; }
 .card.contract-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(88px, 1fr) auto auto;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr);
   align-items: center;
   gap: 8px;
 }
 .contract-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .contract-main p { margin: 0; }
-.contract-row > input { width: 100%; min-width: 0; }
-.contract-row > .tiny { padding: 8px 2px; white-space: nowrap; }
+.note-stack { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.note-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 6px;
+  align-items: center;
+}
+.note-columns input { width: 100%; min-width: 0; }
+.note-columns .tiny { padding: 8px 2px; white-space: nowrap; }
+.tiny.plus { font-size: 22px; line-height: 1; padding: 4px 6px; }
 .note-copy { flex: 1; min-width: 0; }
 .note-copy .fine { margin: 0 0 2px; }
 .code { text-transform: uppercase; }

@@ -722,6 +722,7 @@
         propertyIds: propertyIds.slice(),
         title,
         body: text,
+        quickNotes: [],
         obligorId: this.me.id,
         obligorName: this.me.displayName,
         recipientId: recipient.id,
@@ -738,6 +739,54 @@
       if (this.account && Array.from(text).length <= 200 && !queued && text !== "") {
         try { this.addNote(text); } catch (e) { /* a note failure does not unsend the contract */ }
       }
+      this.save();
+    }
+
+    contractNotes(contract) {
+      const extras = Array.isArray(contract.quickNotes) ? contract.quickNotes : [];
+      return [{ id: "body", body: contract.body || "" }].concat(extras);
+    }
+
+    requireContract(id) {
+      if (!this.me) throw new GameError("Contract not found");
+      const contract = this.db.contracts.find((item) => item.id === id && item.active && item.tableId === this.me.tableId);
+      if (!contract || (contract.obligorId !== this.me.id && contract.recipientId !== this.me.id)) {
+        throw new GameError("Contract not found");
+      }
+      if (!Array.isArray(contract.quickNotes)) contract.quickNotes = [];
+      return contract;
+    }
+
+    addContractNote(id) {
+      const contract = this.requireContract(id);
+      if (contract.quickNotes.length >= 12) throw new GameError("That contract already has enough quick notes.");
+      contract.quickNotes.push({ id: uuid(), body: "" });
+      this.save();
+    }
+
+    updateContractNote(id, noteId, body) {
+      const contract = this.requireContract(id);
+      const text = String(body == null ? "" : body).trim();
+      if (Array.from(text).length > 2000) throw new GameError("Keep the note under 2000 characters.");
+      if (noteId === "body") {
+        if (!contract.queued && text === "") throw new GameError("Write the contract note.");
+        contract.body = text;
+        if (this.account && Array.from(text).length <= 200 && !contract.queued && text !== "") {
+          try { this.addNote(text); } catch (e) { /* the contract note still saves */ }
+        }
+      } else {
+        const note = contract.quickNotes.find((item) => item.id === noteId);
+        if (!note) throw new GameError("That quick note is not yours.");
+        note.body = text;
+      }
+      this.save();
+    }
+
+    removeContractNote(id, noteId) {
+      const contract = this.requireContract(id);
+      const before = contract.quickNotes.length;
+      contract.quickNotes = contract.quickNotes.filter((item) => item.id !== noteId);
+      if (contract.quickNotes.length === before) throw new GameError("That quick note is not yours.");
       this.save();
     }
 

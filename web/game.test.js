@@ -260,6 +260,15 @@ function owner(store, propertyId) {
   store.unsendContract(queued.id);
   store.sendContract(["boardwalk"], bea, "No rent this turn", false, null);
   assert.equal(store.account.notes[0].body, "No rent this turn");
+  const noted = store.visibleContracts().find((item) => item.body === "No rent this turn");
+  store.addContractNote(noted.id);
+  assert.equal(noted.quickNotes.length, 1);
+  store.updateContractNote(noted.id, noted.quickNotes[0].id, "Pay next turn");
+  assert.equal(noted.quickNotes[0].body, "Pay next turn");
+  assert.equal(store.contractNotes(noted).length, 2);
+  store.removeContractNote(noted.id, noted.quickNotes[0].id);
+  assert.equal(noted.quickNotes.length, 0);
+  assert.equal(fails(() => store.removeContractNote(noted.id, "missing")), "That quick note is not yours.");
   store.sendContract(["park_place"], bea, "No rent this turn", false, null);
   assert.equal(store.account.notes.length, 1);
   store.useSeat(bea);

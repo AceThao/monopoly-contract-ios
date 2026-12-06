@@ -656,65 +656,67 @@
     render();
   }
 
-  function noteDraft(contract) {
-    const drafts = ui.tabState.noteDrafts;
-    const focused = document.activeElement && document.activeElement.id === "contract-note-" + contract.id;
-    if (!focused && !drafts[contract.id + ":dirty"]) drafts[contract.id] = contract.body || "";
-    if (drafts[contract.id] == null) drafts[contract.id] = contract.body || "";
-    return drafts[contract.id];
+  function draftKey(contract, note) {
+    return contract.id + ":" + note.id;
   }
 
-  function saveContractNote(contract) {
-    const typed = ui.tabState.noteDrafts[contract.id];
-    const text = String(typed != null ? typed : (contract.body || "")).trim();
-    ui.tabState.noteDrafts[contract.id] = text;
-    if (contract.accepted) {
-      run(() => store.addNote(text));
-      if (!store.banner) store.banner = "Quick note saved.";
-      render();
+  function noteValue(contract, note) {
+    const drafts = ui.tabState.noteDrafts;
+    const key = draftKey(contract, note);
+    const focused = document.activeElement && document.activeElement.id === "contract-note-" + key;
+    if (!focused && !drafts[key + ":dirty"]) drafts[key] = note.body || "";
+    if (drafts[key] == null) drafts[key] = note.body || "";
+    return drafts[key];
+  }
+
+  function saveContractNote(contract, note) {
+    const key = draftKey(contract, note);
+    const typed = ui.tabState.noteDrafts[key];
+    const text = String(typed != null ? typed : (note.body || ""));
+    run(() => store.updateContractNote(contract.id, note.id, text));
+    if (!store.banner) store.banner = "Quick note saved.";
+    ui.tabState.noteDrafts[key + ":dirty"] = false;
+    render();
+  }
+
+  function removeNote(contract, note) {
+    if (note.id === "body") {
+      deleteContract(contract);
       return;
     }
-    if (!contract.queued && text === "") {
-      store.banner = "Write the contract note.";
-      render();
-      return;
-    }
-    if (Array.from(text).length > 2000) {
-      store.banner = "Keep the note under 2000 characters.";
-      render();
-      return;
-    }
-    if (contract.obligorId === store.me.id) {
-      run(() => {
-        store.unsendContract(contract.id);
-        store.sendContract(contract.propertyIds.slice(), contract.recipientId, text, !!contract.queued, null);
-      });
-      if (!store.banner) store.banner = contract.queued ? "Saved in My Contract." : "Contract sent.";
-      render();
-      return;
-    }
-    run(() => store.sendContract(contract.propertyIds.slice(), contract.obligorId, text, false, contract.id));
-    if (!store.banner) store.banner = "Contract sent.";
+    run(() => store.removeContractNote(contract.id, note.id));
     render();
   }
 
   function contractColumns(contract) {
-    return [
-      textInput("contract-note-" + contract.id, noteDraft(contract), (value) => {
-        ui.tabState.noteDrafts[contract.id] = value;
-        ui.tabState.noteDrafts[contract.id + ":dirty"] = true;
+    const notes = store.contractNotes(contract);
+    return el("div", { class: "note-stack" }, notes.map((note) => el("div", { class: "note-columns", onclick: (event) => event.stopPropagation() },
+      textInput("contract-note-" + draftKey(contract, note), noteValue(contract, note), (value) => {
+        const key = draftKey(contract, note);
+        ui.tabState.noteDrafts[key] = value;
+        ui.tabState.noteDrafts[key + ":dirty"] = true;
       }, { placeholder: "Quick note", "aria-label": "Quick note" }),
       el("button", {
         class: "tiny",
         text: "Edit",
-        onclick: (event) => { event.stopPropagation(); saveContractNote(contract); },
+        onclick: (event) => { event.stopPropagation(); saveContractNote(contract, note); },
       }),
       el("button", {
         class: "tiny danger",
         text: "Delete",
-        onclick: (event) => { event.stopPropagation(); deleteContract(contract); },
+        onclick: (event) => { event.stopPropagation(); removeNote(contract, note); },
       }),
-    ];
+      el("button", {
+        class: "tiny plus",
+        text: "+",
+        "aria-label": "Add quick note",
+        onclick: (event) => {
+          event.stopPropagation();
+          run(() => store.addContractNote(contract.id));
+          render();
+        },
+      })
+    )));
   }
 
   function contractCard(contract, sent) {
