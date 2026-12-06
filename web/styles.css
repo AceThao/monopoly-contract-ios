@@ -168,6 +168,9 @@ textarea { min-height: 88px; resize: vertical; }
 .composer input { flex: 1; }
 .note-line { display: flex; gap: 8px; align-items: flex-start; }
 .note-line .plain { flex: 1; padding: 0; }
+.note-copy { flex: 1; min-width: 0; }
+.note-copy .fine { margin: 0 0 2px; }
+.code { text-transform: uppercase; }
 .tiny { background: none; border: 0; padding: 0; font-size: 12px; font-weight: 600; color: #1c1915; }
 .tiny.danger { color: #8d2b2b; }
 .section { margin: 0; padding: 12px 4px 4px; font-size: 13px; font-weight: 600; color: #5e584f; }

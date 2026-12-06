@@ -103,14 +103,18 @@
     node.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   }
 
+  function fieldFocused() {
+    const active = document.activeElement;
+    return !!(active && root.contains(active) && (active.tagName === "INPUT" || active.tagName === "TEXTAREA"));
+  }
+
   function textInput(id, value, onValue, extra) {
     return el("input", Object.assign({
       id,
       value,
-      oninput: (event) => {
-        onValue(event.target.value);
-        render();
-      },
+      autocorrect: "off",
+      spellcheck: "false",
+      oninput: (event) => { onValue(event.target.value); },
     }, extra || {}));
   }
 
@@ -118,10 +122,9 @@
     return el("textarea", Object.assign({
       id,
       value,
-      oninput: (event) => {
-        onValue(event.target.value);
-        render();
-      },
+      autocorrect: "off",
+      spellcheck: "false",
+      oninput: (event) => { onValue(event.target.value); },
     }, extra || {}));
   }
 
@@ -201,7 +204,10 @@
         if (!store.table || store.table.code === remote.slice.table.code) store.roomRev = remote.rev;
       }
       if (!open) joinRev = 0;
-      if (changed) render();
+      if (changed) {
+        if (fieldFocused()) paintJoin();
+        else render();
+      }
     }).catch(function () {
       if (ui.joinCode !== asked) return;
       ui.looking = false;
@@ -265,6 +271,7 @@
   }
 
   function render() {
+    const keep = fieldFocused() && document.activeElement.id ? document.activeElement : null;
     const playing = !!(store.playing && store.me);
     if (playing && !lastPlaying) {
       ui.tab = "market";
@@ -285,23 +292,20 @@
     }
     lastPlaying = playing;
     const scrolls = [...document.querySelectorAll("[data-scroll]")].map((node) => [node.dataset.scroll, node.scrollTop]);
-    const active = document.activeElement;
-    const focusId = active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA") ? active.id : "";
-    const selection = focusId ? [active.selectionStart, active.selectionEnd] : null;
-    root.replaceChildren(...view(playing));
+    const nodes = view(playing);
+    if (keep) {
+      const wrap = document.createElement("div");
+      wrap.append(...nodes);
+      const fresh = wrap.querySelector("#" + CSS.escape(keep.id));
+      if (fresh && fresh.tagName === keep.tagName) fresh.replaceWith(keep);
+      root.replaceChildren(...wrap.childNodes);
+    } else {
+      root.replaceChildren(...nodes);
+    }
     scrolls.forEach(([key, top]) => {
       const node = root.querySelector('[data-scroll="' + key + '"]');
       if (node) node.scrollTop = top;
     });
-    if (focusId) {
-      const next = document.getElementById(focusId);
-      if (next) {
-        next.focus();
-        if (selection && next.setSelectionRange) {
-          try { next.setSelectionRange(selection[0], selection[1]); } catch (error) { /* number fields have no caret */ }
-        }
-      }
-    }
     if (playing && ui.tab === "chat") {
       const count = store.messages(ui.tabState.privateWith || null).length;
       if (count !== ui.lastChatCount) {
@@ -360,7 +364,7 @@
   function startCard() {
     return el("div", { class: "card" },
       el("h2", { class: "h3", text: "Start a table" }),
-      labeled("Code", textInput("gate-start", ui.startCode, (value) => { ui.startCode = value.toUpperCase().slice(0, 4); }, { autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
+      labeled("Code", textInput("gate-start", ui.startCode, (value) => { ui.startCode = value.toUpperCase().slice(0, 4); }, { class: "code", maxlength: "4", autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
       el("p", { class: "fine", text: "4 letters or numbers. Leave it blank for a random one. Another phone or computer joins with that code." }),
       green("Create table", () => {
         runAsync(async () => {
@@ -389,11 +393,11 @@
   function joinCard() {
     return el("div", { class: "card" },
       el("h2", { class: "h3", text: "Join a table" }),
-      labeled("Code", textInput("gate-join-code", ui.joinCode, (value) => { ui.joinCode = value.toUpperCase().slice(0, 4); lookUpTable(); }, { autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
-      el("p", { class: "fine", text: joinHint() }),
+      labeled("Code", textInput("gate-join-code", ui.joinCode, (value) => { ui.joinCode = value.toUpperCase().slice(0, 4); lookUpTable(); paintJoin(); }, { class: "code", maxlength: "4", autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
+      el("p", { class: "fine", "data-join-hint": "yes", text: joinHint() }),
       labeled("Name", textInput("gate-join-name", ui.joinName, (value) => { ui.joinName = value; }, { placeholder: store.account?.username || "Player" })),
       el("div", { class: "label", text: "Color" }),
-      colorGrid(ui.joinColor, store.takenColors(ui.joinCode), (name) => { ui.joinColor = name; }),
+      colorGrid(ui.joinColor, store.takenColors(ui.joinCode), (name) => { ui.joinColor = name; render(); }, "join"),
       green("Join table", () => {
         const name = ui.joinName || (store.account ? store.account.username : "");
         runAsync(async () => {
@@ -418,8 +422,16 @@
     return "rgb(" + mixed.join(",") + ")";
   }
 
-  function colorGrid(selected, taken, onPick) {
-    return el("div", { class: "colors" }, Catalog.playerColors.map((color) => {
+  function paintJoin() {
+    const hint = root.querySelector("[data-join-hint]");
+    if (hint) hint.textContent = joinHint();
+    const grid = root.querySelector("[data-color-grid='join']");
+    if (!grid) return;
+    grid.replaceWith(colorGrid(ui.joinColor, store.takenColors(ui.joinCode), (name) => { ui.joinColor = name; render(); }, "join"));
+  }
+
+  function colorGrid(selected, taken, onPick, gridName) {
+    return el("div", { class: "colors", "data-color-grid": gridName || "" }, Catalog.playerColors.map((color) => {
       const on = selected === color.name;
       return el("button", {
         class: "swatch",
@@ -612,18 +624,90 @@
       el("h1", { class: "h-large", text: "My Contract" }),
       el("p", { class: "muted", text: "Queued drafts and sent contracts stay here until the other player accepts." }),
       mineRows.length ? null : el("p", { class: "empty", text: "Nothing saved yet." }),
-      queued.map((contract) => pressable("card", () => openNote({
+      queued.map((contract) => pressable("card", (event) => {
+        if (event.target.closest("button")) return;
+        openNote({
+          propertyIds: contract.propertyIds.slice(),
+          recipientId: contract.recipientId || "",
+          draft: contract.body,
+          priorId: null,
+          queuedAllowed: false,
+          existingId: contract.id,
+        });
+      }, contractCard(contract, false))),
+      sent.map((contract) => el("div", { class: "card" }, contractCard(contract, true)))
+    );
+  }
+
+  function canEditContract(contract) {
+    if (!store.me || contract.accepted) return false;
+    if (contract.obligorId === store.me.id) return true;
+    return contract.recipientId === store.me.id && !contract.queued;
+  }
+
+  function canDeleteContract(contract) {
+    if (!store.me) return false;
+    if (contract.accepted) {
+      return !store.myEnd(contract) && (contract.obligorId === store.me.id || contract.recipientId === store.me.id);
+    }
+    if (contract.obligorId === store.me.id) return true;
+    return contract.recipientId === store.me.id && !contract.queued;
+  }
+
+  function editContract(contract) {
+    if (contract.obligorId === store.me.id && !contract.accepted) {
+      openNote({
         propertyIds: contract.propertyIds.slice(),
         recipientId: contract.recipientId || "",
         draft: contract.body,
         priorId: null,
         queuedAllowed: false,
         existingId: contract.id,
-      }), contractCard(contract, false))),
-      sent.map((contract) => el("div", { class: "stack" },
-        el("div", { class: "card" }, contractCard(contract, true)),
-        ghost("Unsend", () => { ui.tabState.unsendId = contract.id; render(); }, true)
-      ))
+      });
+      return;
+    }
+    openNote({
+      propertyIds: contract.propertyIds.slice(),
+      recipientId: contract.obligorId,
+      draft: contract.body,
+      priorId: contract.id,
+      queuedAllowed: false,
+      existingId: null,
+    });
+  }
+
+  function deleteContract(contract) {
+    if (contract.accepted) {
+      ui.tabState.endingId = contract.id;
+      render();
+      return;
+    }
+    if (contract.obligorId === store.me.id) {
+      ui.tabState.unsendId = contract.id;
+      render();
+      return;
+    }
+    run(() => store.denyContract(contract.id));
+    store.banner = "Offer denied.";
+    render();
+  }
+
+  function contractNoteRow(contract) {
+    return el("div", { class: "note-line" },
+      el("div", { class: "note-copy" },
+        el("p", { class: "fine", text: "Quick note" }),
+        el("p", { class: "pre", text: contract.body || "No note yet." })
+      ),
+      canEditContract(contract) ? el("button", {
+        class: "tiny",
+        text: "Edit",
+        onclick: (event) => { event.stopPropagation(); editContract(contract); },
+      }) : null,
+      canDeleteContract(contract) ? el("button", {
+        class: "tiny danger",
+        text: "Delete",
+        onclick: (event) => { event.stopPropagation(); deleteContract(contract); },
+      }) : null
     );
   }
 
@@ -631,7 +715,7 @@
     const who = sent
       ? "Sent to " + (contract.recipientName || "the other player")
       : (contract.recipientName || "Player");
-    return [propertyLines(contract.propertyIds), el("p", { text: who }), el("p", { class: "pre", text: contract.body || "No note yet." })];
+    return [propertyLines(contract.propertyIds), el("p", { text: who }), contractNoteRow(contract)];
   }
 
   function receiving() {
@@ -643,27 +727,12 @@
       incoming.map((contract) => el("div", { class: "card" },
         propertyLines(contract.propertyIds),
         el("p", { text: "From " + contract.obligorName }),
-        el("p", { class: "pre", text: contract.body }),
-        el("div", { class: "btn-row" },
-          green("Accept", () => {
-            run(() => store.acceptContract(contract.id));
-            store.banner = "Offer accepted.";
-            render();
-          }),
-          ghost("Deny", () => {
-            run(() => store.denyContract(contract.id));
-            store.banner = "Offer denied.";
-            render();
-          }, true),
-          ghost("Counter", () => openNote({
-            propertyIds: contract.propertyIds.slice(),
-            recipientId: contract.obligorId,
-            draft: contract.body,
-            priorId: contract.id,
-            queuedAllowed: false,
-            existingId: null,
-          }))
-        )
+        contractNoteRow(contract),
+        green("Accept", () => {
+          run(() => store.acceptContract(contract.id));
+          store.banner = "Offer accepted.";
+          render();
+        })
       ))
     );
   }
@@ -676,11 +745,9 @@
       accepted.map((contract) => el("div", { class: "card" },
         propertyLines(contract.propertyIds),
         el("p", { text: contract.obligorName + " and " + (contract.recipientName || "the other player") }),
-        el("p", { class: "pre", text: contract.body }),
+        contractNoteRow(contract),
         store.otherEnd(contract) && !store.myEnd(contract) ? el("p", { text: "The other player wants to exterminate this contract." }) : null,
-        store.myEnd(contract)
-          ? el("p", { text: "Waiting for the other player." })
-          : ghost("Exterminate contract", () => { ui.tabState.endingId = contract.id; render(); }, true)
+        store.myEnd(contract) ? el("p", { text: "Waiting for the other player." }) : null
       ))
     );
   }
