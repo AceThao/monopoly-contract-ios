@@ -625,7 +625,7 @@
       el("h1", { class: "h-large", text: "My Contract" }),
       el("p", { class: "muted", text: "Queued drafts and sent contracts stay here until the other player accepts." }),
       mineRows.length ? null : el("p", { class: "empty", text: "Nothing saved yet." }),
-      queued.map((contract) => pressable("card", (event) => {
+      queued.map((contract) => pressable("card contract-row", (event) => {
         if (event.target.closest("button, input, textarea")) return;
         openNote({
           propertyIds: contract.propertyIds.slice(),
@@ -636,7 +636,7 @@
           existingId: contract.id,
         });
       }, contractCard(contract, false))),
-      sent.map((contract) => el("div", { class: "card" }, contractCard(contract, true)))
+      sent.map((contract) => el("div", { class: "card contract-row" }, contractCard(contract, true)))
     );
   }
 
@@ -698,8 +698,8 @@
     render();
   }
 
-  function contractNoteRow(contract) {
-    return el("div", { class: "note-line", onclick: (event) => event.stopPropagation() },
+  function contractColumns(contract) {
+    return [
       textInput("contract-note-" + contract.id, noteDraft(contract), (value) => {
         ui.tabState.noteDrafts[contract.id] = value;
         ui.tabState.noteDrafts[contract.id + ":dirty"] = true;
@@ -713,15 +713,15 @@
         class: "tiny danger",
         text: "Delete",
         onclick: (event) => { event.stopPropagation(); deleteContract(contract); },
-      })
-    );
+      }),
+    ];
   }
 
   function contractCard(contract, sent) {
     const who = sent
       ? "Sent to " + (contract.recipientName || "the other player")
       : (contract.recipientName || "Player");
-    return [propertyLines(contract.propertyIds), el("p", { text: who }), contractNoteRow(contract)];
+    return [el("div", { class: "contract-main" }, propertyLines(contract.propertyIds), el("p", { text: who })), contractColumns(contract)];
   }
 
   function receiving() {
@@ -730,15 +730,17 @@
       el("h1", { class: "h-large", text: "Receiving contract" }),
       el("p", { class: "muted", text: "Only offers sent to you show up here." }),
       incoming.length ? null : el("p", { class: "empty", text: "No offers yet." }),
-      incoming.map((contract) => el("div", { class: "card" },
-        propertyLines(contract.propertyIds),
-        el("p", { text: "From " + contract.obligorName }),
-        contractNoteRow(contract),
-        green("Accept", () => {
-          run(() => store.acceptContract(contract.id));
-          store.banner = "Offer accepted.";
-          render();
-        })
+      incoming.map((contract) => el("div", { class: "card contract-row" },
+        el("div", { class: "contract-main" },
+          propertyLines(contract.propertyIds),
+          el("p", { text: "From " + contract.obligorName }),
+          green("Accept", () => {
+            run(() => store.acceptContract(contract.id));
+            store.banner = "Offer accepted.";
+            render();
+          })
+        ),
+        contractColumns(contract)
       ))
     );
   }
@@ -748,12 +750,14 @@
     return el("div", { class: "pad" },
       el("h1", { class: "h-large", text: "Contract agreement" }),
       accepted.length ? null : el("p", { class: "empty", text: "No agreements yet." }),
-      accepted.map((contract) => el("div", { class: "card" },
-        propertyLines(contract.propertyIds),
-        el("p", { text: contract.obligorName + " and " + (contract.recipientName || "the other player") }),
-        contractNoteRow(contract),
-        store.otherEnd(contract) && !store.myEnd(contract) ? el("p", { text: "The other player wants to exterminate this contract." }) : null,
-        store.myEnd(contract) ? el("p", { text: "Waiting for the other player." }) : null
+      accepted.map((contract) => el("div", { class: "card contract-row" },
+        el("div", { class: "contract-main" },
+          propertyLines(contract.propertyIds),
+          el("p", { text: contract.obligorName + " and " + (contract.recipientName || "the other player") }),
+          store.otherEnd(contract) && !store.myEnd(contract) ? el("p", { text: "The other player wants to exterminate this contract." }) : null,
+          store.myEnd(contract) ? el("p", { text: "Waiting for the other player." }) : null
+        ),
+        contractColumns(contract)
       ))
     );
   }
