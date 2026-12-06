@@ -170,23 +170,40 @@ textarea { min-height: 88px; resize: vertical; }
 .note-line .plain { flex: 1; padding: 0; }
 .note-line input { flex: 1; min-width: 0; width: auto; }
 .card.contract-row {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.4fr);
-  align-items: center;
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
 }
 .contract-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.contract-main .row { min-width: 0; }
+.contract-main strong { overflow-wrap: anywhere; }
 .contract-main p { margin: 0; }
 .note-stack { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .note-columns {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  gap: 8px;
   align-items: center;
 }
-.note-columns input { width: 100%; min-width: 0; }
-.note-columns .tiny { padding: 8px 2px; white-space: nowrap; }
-.tiny.plus { font-size: 22px; line-height: 1; padding: 4px 6px; }
+.note-columns input { width: 100%; min-width: 0; height: 48px; }
+.note-actions { grid-column: 1 / -1; display: flex; gap: 16px; align-items: center; }
+.note-actions .tiny { font-size: 16px; padding: 4px 2px; }
+.add-note {
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: 14px;
+  background: #143d32;
+  color: #fff;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
 .note-copy { flex: 1; min-width: 0; }
 .note-copy .fine { margin: 0 0 2px; }
 .code { text-transform: uppercase; }

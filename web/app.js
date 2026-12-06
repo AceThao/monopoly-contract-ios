@@ -697,25 +697,27 @@
         ui.tabState.noteDrafts[key + ":dirty"] = true;
       }, { placeholder: "Quick note", "aria-label": "Quick note" }),
       el("button", {
-        class: "tiny",
-        text: "Edit",
-        onclick: (event) => { event.stopPropagation(); saveContractNote(contract, note); },
-      }),
-      el("button", {
-        class: "tiny danger",
-        text: "Delete",
-        onclick: (event) => { event.stopPropagation(); removeNote(contract, note); },
-      }),
-      el("button", {
-        class: "tiny plus",
+        class: "add-note",
         text: "+",
-        "aria-label": "Add quick note",
+        "aria-label": "Add another note",
         onclick: (event) => {
           event.stopPropagation();
           run(() => store.addContractNote(contract.id));
           render();
         },
-      })
+      }),
+      el("div", { class: "note-actions" },
+        el("button", {
+          class: "tiny",
+          text: "Edit",
+          onclick: (event) => { event.stopPropagation(); saveContractNote(contract, note); },
+        }),
+        el("button", {
+          class: "tiny danger",
+          text: "Delete",
+          onclick: (event) => { event.stopPropagation(); removeNote(contract, note); },
+        })
+      )
     )));
   }
 

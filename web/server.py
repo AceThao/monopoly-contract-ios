@@ -52,9 +52,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def end_headers(self):
         path = self.path.split("?", 1)[0]
-        if path.startswith("/api/"):
+        if path.startswith("/api/") or path.endswith((".html", ".js", ".css")) or path in ("/", "/sw.js"):
             self.send_header("Cache-Control", "no-store")
-        elif path == "/" or path.endswith("/") or path.endswith(".html"):
+        if path == "/" or path.endswith("/") or path.endswith(".html"):
             self.send_header("Content-Disposition", "inline")
             self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
