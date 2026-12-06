@@ -1,4 +1,4 @@
-const CACHE = "monopoly-contract-4";
+const CACHE = "monopoly-contract-5";
 const FILES = [
   "./",
   "index.html",
@@ -26,6 +26,23 @@ self.addEventListener("fetch", (event) => {
   const path = new URL(event.request.url).pathname;
   if (path.indexOf("/api/") !== -1) {
     event.respondWith(fetch(event.request));
+    return;
+  }
+  if (event.request.mode === "navigate") {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      try {
+        const response = await fetch(event.request);
+        const type = (response.headers.get("content-type") || "").toLowerCase();
+        if (response.ok && type.indexOf("text/html") !== -1) {
+          cache.put("./", response.clone());
+          return response;
+        }
+      } catch (error) { /* use the saved game page */ }
+      const home = (await cache.match("./")) || (await cache.match("index.html"));
+      if (home) return home;
+      return fetch("./");
+    })());
     return;
   }
   event.respondWith((async () => {

@@ -36,10 +36,27 @@ class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT), **kwargs)
 
+    def guess_type(self, path):
+        base = str(path).split("?", 1)[0].split("#", 1)[0]
+        name = base.rsplit("/", 1)[-1]
+        if base.endswith("/") or name in ("", "index.html") or base.endswith(".html"):
+            return "text/html; charset=utf-8"
+        if base.endswith(".js"):
+            return "text/javascript; charset=utf-8"
+        if base.endswith(".css"):
+            return "text/css; charset=utf-8"
+        guessed = super().guess_type(path)
+        if guessed == "text/html":
+            return "text/html; charset=utf-8"
+        return guessed
+
     def end_headers(self):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/"):
             self.send_header("Cache-Control", "no-store")
+        elif path == "/" or path.endswith("/") or path.endswith(".html"):
+            self.send_header("Content-Disposition", "inline")
+            self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
     def do_GET(self):
