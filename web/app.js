@@ -68,6 +68,7 @@
       deletingNoteId: null,
       unsendId: null,
       endingId: null,
+      noteDrafts: {},
       privateWith: "",
       draft: "",
     };
@@ -625,7 +626,7 @@
       el("p", { class: "muted", text: "Queued drafts and sent contracts stay here until the other player accepts." }),
       mineRows.length ? null : el("p", { class: "empty", text: "Nothing saved yet." }),
       queued.map((contract) => pressable("card", (event) => {
-        if (event.target.closest("button")) return;
+        if (event.target.closest("button, input, textarea")) return;
         openNote({
           propertyIds: contract.propertyIds.slice(),
           recipientId: contract.recipientId || "",
@@ -637,43 +638,6 @@
       }, contractCard(contract, false))),
       sent.map((contract) => el("div", { class: "card" }, contractCard(contract, true)))
     );
-  }
-
-  function canEditContract(contract) {
-    if (!store.me || contract.accepted) return false;
-    if (contract.obligorId === store.me.id) return true;
-    return contract.recipientId === store.me.id && !contract.queued;
-  }
-
-  function canDeleteContract(contract) {
-    if (!store.me) return false;
-    if (contract.accepted) {
-      return !store.myEnd(contract) && (contract.obligorId === store.me.id || contract.recipientId === store.me.id);
-    }
-    if (contract.obligorId === store.me.id) return true;
-    return contract.recipientId === store.me.id && !contract.queued;
-  }
-
-  function editContract(contract) {
-    if (contract.obligorId === store.me.id && !contract.accepted) {
-      openNote({
-        propertyIds: contract.propertyIds.slice(),
-        recipientId: contract.recipientId || "",
-        draft: contract.body,
-        priorId: null,
-        queuedAllowed: false,
-        existingId: contract.id,
-      });
-      return;
-    }
-    openNote({
-      propertyIds: contract.propertyIds.slice(),
-      recipientId: contract.obligorId,
-      draft: contract.body,
-      priorId: contract.id,
-      queuedAllowed: false,
-      existingId: null,
-    });
   }
 
   function deleteContract(contract) {
@@ -692,22 +656,64 @@
     render();
   }
 
+  function noteDraft(contract) {
+    const drafts = ui.tabState.noteDrafts;
+    const focused = document.activeElement && document.activeElement.id === "contract-note-" + contract.id;
+    if (!focused && !drafts[contract.id + ":dirty"]) drafts[contract.id] = contract.body || "";
+    if (drafts[contract.id] == null) drafts[contract.id] = contract.body || "";
+    return drafts[contract.id];
+  }
+
+  function saveContractNote(contract) {
+    const typed = ui.tabState.noteDrafts[contract.id];
+    const text = String(typed != null ? typed : (contract.body || "")).trim();
+    ui.tabState.noteDrafts[contract.id] = text;
+    if (contract.accepted) {
+      run(() => store.addNote(text));
+      if (!store.banner) store.banner = "Quick note saved.";
+      render();
+      return;
+    }
+    if (!contract.queued && text === "") {
+      store.banner = "Write the contract note.";
+      render();
+      return;
+    }
+    if (Array.from(text).length > 2000) {
+      store.banner = "Keep the note under 2000 characters.";
+      render();
+      return;
+    }
+    if (contract.obligorId === store.me.id) {
+      run(() => {
+        store.unsendContract(contract.id);
+        store.sendContract(contract.propertyIds.slice(), contract.recipientId, text, !!contract.queued, null);
+      });
+      if (!store.banner) store.banner = contract.queued ? "Saved in My Contract." : "Contract sent.";
+      render();
+      return;
+    }
+    run(() => store.sendContract(contract.propertyIds.slice(), contract.obligorId, text, false, contract.id));
+    if (!store.banner) store.banner = "Contract sent.";
+    render();
+  }
+
   function contractNoteRow(contract) {
-    return el("div", { class: "note-line" },
-      el("div", { class: "note-copy" },
-        el("p", { class: "fine", text: "Quick note" }),
-        el("p", { class: "pre", text: contract.body || "No note yet." })
-      ),
-      canEditContract(contract) ? el("button", {
+    return el("div", { class: "note-line", onclick: (event) => event.stopPropagation() },
+      textInput("contract-note-" + contract.id, noteDraft(contract), (value) => {
+        ui.tabState.noteDrafts[contract.id] = value;
+        ui.tabState.noteDrafts[contract.id + ":dirty"] = true;
+      }, { placeholder: "Quick note", "aria-label": "Quick note" }),
+      el("button", {
         class: "tiny",
         text: "Edit",
-        onclick: (event) => { event.stopPropagation(); editContract(contract); },
-      }) : null,
-      canDeleteContract(contract) ? el("button", {
+        onclick: (event) => { event.stopPropagation(); saveContractNote(contract); },
+      }),
+      el("button", {
         class: "tiny danger",
         text: "Delete",
         onclick: (event) => { event.stopPropagation(); deleteContract(contract); },
-      }) : null
+      })
     );
   }
 

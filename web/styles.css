@@ -166,8 +166,9 @@ textarea { min-height: 88px; resize: vertical; }
 .system { margin: 0; font-style: italic; color: #5e584f; }
 .composer { display: flex; gap: 8px; align-items: center; padding: 12px; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
 .composer input { flex: 1; }
-.note-line { display: flex; gap: 8px; align-items: flex-start; }
+.note-line { display: flex; gap: 8px; align-items: center; }
 .note-line .plain { flex: 1; padding: 0; }
+.note-line input { flex: 1; min-width: 0; width: auto; }
 .note-copy { flex: 1; min-width: 0; }
 .note-copy .fine { margin: 0 0 2px; }
 .code { text-transform: uppercase; }

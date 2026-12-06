@@ -1,4 +1,4 @@
-const CACHE = "monopoly-contract-6";
+const CACHE = "monopoly-contract-7";
 const FILES = [
   "./",
   "index.html",
