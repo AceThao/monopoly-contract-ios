@@ -2,7 +2,7 @@
 (function () {
   const { Catalog, GameStore, GameError, strictInt } = MonopolyContract;
   const store = new GameStore();
-  TableSync.bind(store, function () { render(); });
+  TableSync.bind(store, function () { renderSoon(); });
   const root = document.getElementById("app");
   const tabs = [
     ["market", "Marketplace"],
@@ -207,7 +207,7 @@
       if (!open) joinRev = 0;
       if (changed) {
         if (fieldFocused()) paintJoin();
-        else render();
+        else renderSoon();
       }
     }).catch(function () {
       if (ui.joinCode !== asked) return;
@@ -235,9 +235,18 @@
 
   function startTick() {
     if (tickTimer) return;
+    let watchEnd = "";
+    let watchStay = "";
     tickTimer = setInterval(() => {
       const changed = store.tick();
-      if (changed || store.incomingExterminate() || store.stayContract()) render();
+      const ending = store.incomingExterminate();
+      const staying = store.stayContract();
+      const endKey = ending ? ending.id + ":" + ending.endRequestedAt : "";
+      const stayKey = staying ? staying.id : "";
+      if (!changed && endKey === watchEnd && stayKey === watchStay) return;
+      watchEnd = endKey;
+      watchStay = stayKey;
+      renderSoon();
     }, 1000);
   }
 
@@ -264,15 +273,32 @@
         if (store.banner === text) {
           store.banner = null;
           armedBanner = null;
-          render();
+          renderSoon();
         }
       }, 2400);
     }
     if (!store.banner) armedBanner = null;
   }
 
+  let renderQueued = false;
+
+  function renderSoon() {
+    if (fieldFocused()) {
+      renderQueued = true;
+      return;
+    }
+    render();
+  }
+
+  root.addEventListener("focusout", () => {
+    if (!renderQueued) return;
+    setTimeout(() => {
+      if (renderQueued && !fieldFocused()) render();
+    }, 0);
+  });
+
   function render() {
-    const keep = fieldFocused() && document.activeElement.id ? document.activeElement : null;
+    renderQueued = false;
     const playing = !!(store.playing && store.me);
     if (playing && !lastPlaying) {
       ui.tab = "market";
@@ -293,16 +319,18 @@
     }
     lastPlaying = playing;
     const scrolls = [...document.querySelectorAll("[data-scroll]")].map((node) => [node.dataset.scroll, node.scrollTop]);
-    const nodes = view(playing);
-    if (keep) {
-      const wrap = document.createElement("div");
-      wrap.append(...nodes);
-      const fresh = wrap.querySelector("#" + CSS.escape(keep.id));
-      if (fresh && fresh.tagName === keep.tagName) fresh.replaceWith(keep);
-      root.replaceChildren(...wrap.childNodes);
-    } else {
-      root.replaceChildren(...nodes);
+    let nodes;
+    try {
+      nodes = view(playing);
+    } catch (error) {
+      store.banner = "Reload the page to keep playing.";
+      nodes = [el("div", { class: "pad-lg" },
+        el("h1", { class: "h-large", text: "Monopoly Contract" }),
+        el("p", { text: "Reload the page to keep playing." }),
+        green("Reload", () => location.reload())
+      )];
     }
+    root.replaceChildren(...nodes);
     scrolls.forEach(([key, top]) => {
       const node = root.querySelector('[data-scroll="' + key + '"]');
       if (node) node.scrollTop = top;
