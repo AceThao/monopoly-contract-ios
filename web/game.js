@@ -355,6 +355,36 @@
       this.save();
     }
 
+    attachTableNote(id, contractId) {
+      const note = this.noteOnThisTable(id);
+      if (!this.visibleContracts().some((item) => item.id === contractId)) throw new GameError("That contract is not on this table.");
+      if (!Array.isArray(note.contractIds)) note.contractIds = [];
+      if (!note.contractIds.includes(contractId)) note.contractIds.push(contractId);
+      note.updatedAt = nowIso();
+      this.save();
+    }
+
+    attachListingNote(id, listingId) {
+      const note = this.noteOnThisTable(id);
+      const listing = this.db.listings.find((item) => item.id === listingId && item.tableId === this.me.tableId);
+      if (!listing) throw new GameError("That listing is not on this table.");
+      if (!Array.isArray(note.listingIds)) note.listingIds = [];
+      if (!note.listingIds.includes(listingId)) note.listingIds.push(listingId);
+      note.updatedAt = nowIso();
+      this.save();
+    }
+
+    notesOnListing(listingId) {
+      return this.tableNotes().filter((item) => Array.isArray(item.listingIds) && item.listingIds.includes(listingId));
+    }
+
+    noteOnThisTable(id) {
+      if (!this.me) throw new GameError("Join a table first.");
+      const note = this.tableNotes().find((item) => item.id === id);
+      if (!note) throw new GameError("That quick note is not yours.");
+      return note;
+    }
+
     deleteTableNote(id) {
       if (!this.me) throw new GameError("That quick note is not yours.");
       if (!Array.isArray(this.db.quickNotes)) this.db.quickNotes = [];

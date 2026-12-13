@@ -615,7 +615,21 @@
           return el("div", { class: "row" }, bar(property.colorHex), el("span", { class: "headline", text: property.name }), alert ? bang() : null);
         })
       : el("div", { class: "row" }, el("span", { class: "headline", text: store.listingTitle(listing) }), alert ? bang() : null);
-    return [head, el("div", { class: "row" }, dot(listing.sellerColor), el("span", { text: listing.sellerName })), el("p", { class: "muted pre", text: summary(listing) })];
+    return [
+      head,
+      el("div", { class: "row" }, dot(listing.sellerColor), el("span", { text: listing.sellerName })),
+      el("p", { class: "muted pre", text: summary(listing) }),
+      listingNotes(listing),
+    ];
+  }
+
+  function listingNotes(listing) {
+    const attached = store.notesOnListing(listing.id);
+    return el("div", { class: "note-stack", onclick: (event) => event.stopPropagation() },
+      attached.map((note) => el("p", { class: "note-beside", text: note.body })),
+      el("div", { class: "label", text: "Quick notes" }),
+      quickNotePicks((note) => useSavedNote(note, { listingId: listing.id }))
+    );
   }
 
   function summary(listing) {
@@ -691,8 +705,8 @@
           queuedAllowed: false,
           existingId: contract.id,
         });
-      }, contractCard(contract, false))),
-      sent.map((contract) => el("div", { class: "card contract-row" }, contractCard(contract, true)))
+      }, contractCard(contract, false, true))),
+      sent.map((contract) => el("div", { class: "card contract-row" }, contractCard(contract, true, true)))
     );
   }
 
@@ -744,20 +758,102 @@
     render();
   }
 
-  function contractColumns(contract) {
+  function contractColumns(contract, picks) {
     const notes = store.notesOnContract(contract.id);
     return el("div", { class: "note-stack", onclick: (event) => event.stopPropagation() },
       notes.length
         ? notes.map((note) => el("p", { class: "note-beside", text: note.body }))
-        : el("p", { class: "fine", text: "No quick note" })
+        : el("p", { class: "fine", text: "No quick note" }),
+      picks ? el("div", { class: "label", text: "Quick notes" }) : null,
+      picks ? quickNotePicks((note) => useSavedNote(note, { contractId: contract.id })) : null
     );
   }
 
-  function contractCard(contract, sent) {
+  function savedQuickNotes() {
+    const notes = store.tableNotes().slice();
+    const seen = new Set(notes.map((item) => item.body));
+    if (store.account && Array.isArray(store.account.notes)) {
+      store.account.notes.forEach((item) => {
+        if (item && item.body && !seen.has(item.body)) {
+          seen.add(item.body);
+          notes.push(item);
+        }
+      });
+    }
+    return notes;
+  }
+
+  function quickNotePicks(onUse, editable) {
+    const notes = savedQuickNotes();
+    const tableIds = new Set(store.tableNotes().map((item) => item.id));
+    if (!notes.length) return el("p", { class: "fine", text: "No saved quick note yet." });
+    return el("div", { class: "quick-picks" }, notes.map((note) => el("div", { class: "note-line" },
+      el("button", {
+        class: "quick-pick",
+        text: note.body,
+        onclick: (event) => {
+          event.stopPropagation();
+          onUse(note);
+        },
+      }),
+      editable && !tableIds.has(note.id) ? el("button", {
+        class: "tiny",
+        text: "Edit",
+        onclick: (event) => {
+          event.stopPropagation();
+          ui.tabState.editingNoteId = note.id;
+          ui.tabState.editText = note.body;
+          render();
+        },
+      }) : null,
+      editable && !tableIds.has(note.id) ? el("button", {
+        class: "tiny danger",
+        text: "Delete",
+        onclick: (event) => {
+          event.stopPropagation();
+          ui.tabState.deletingNoteId = note.id;
+          render();
+        },
+      }) : null
+    )));
+  }
+
+  function applyNoteText(body) {
+    const field = document.getElementById("note-body");
+    const current = field ? field.value : String((ui.tabState && ui.tabState.note) || "");
+    const trimmed = current.trim();
+    const addition = trimmed ? "\n" + body : body;
+    const next = trimmed ? trimmed + "\n" + body : body;
+    if (ui.tabState) ui.tabState.note = next;
+    if (!field) return;
+    if (document.activeElement === field && typeof field.setRangeText === "function") {
+      const end = field.value.length;
+      field.setRangeText(addition, end, end, "end");
+      ui.tabState.note = field.value;
+      return;
+    }
+    field.value = next;
+  }
+
+  function useSavedNote(note, target) {
+    run(() => {
+      let saved = store.tableNotes().find((item) => item.id === note.id);
+      if (!saved) {
+        store.saveTableNote(null, note.body, []);
+        saved = store.tableNotes().find((item) => item.body === note.body);
+      }
+      if (!saved) return;
+      if (target.contractId) store.attachTableNote(saved.id, target.contractId);
+      if (target.listingId) store.attachListingNote(saved.id, target.listingId);
+    });
+    renderSoon();
+  }
+
+  function contractCard(contract, sent, picks) {
     const who = sent
       ? "Sent to " + (contract.recipientName || "the other player")
       : (contract.recipientName || "Player");
-    return [el("div", { class: "contract-main" }, propertyLines(contract.propertyIds), el("p", { text: who })), contractColumns(contract)];
+    return [el("div", { class: "contract-main" }, propertyLines(contract.propertyIds), el("p", { text: who })), contractColumns(contract, picks)];
   }
 
   function receiving() {
@@ -776,7 +872,7 @@
             render();
           })
         ),
-        contractColumns(contract)
+        contractColumns(contract, true)
       ))
     );
   }
@@ -1142,26 +1238,12 @@
     const state = ui.tabState;
     const context = state.noteContext;
     const recipient = store.db.seats.find((seat) => seat.id === context.recipientId);
-    const notes = store.account ? store.account.notes : [];
     return sheet(context.priorId ? "Counter" : "Contract", "sheet-note", () => { state.showNote = false; render(); }, [
       propertyLines(context.propertyIds).map((line) => line),
       recipient ? el("p", { class: "muted", text: recipient.displayName }) : null,
       areaInput("note-body", state.note, (value) => { state.note = value; }, { placeholder: "Contract note" }),
-      store.account ? el("h2", { class: "headline", text: "Quick notes" }) : null,
-      store.account && !notes.length ? el("p", { class: "fine", text: "Save a note by sending a short contract while signed in." }) : null,
-      notes.map((item) => el("div", { class: "note-line" },
-        el("button", {
-          class: "plain",
-          text: item.body,
-          onclick: () => {
-            const trimmed = state.note.trim();
-            state.note = trimmed ? trimmed + "\n" + item.body : item.body;
-            render();
-          },
-        }),
-        el("button", { class: "tiny", text: "Edit", onclick: () => { state.editingNoteId = item.id; state.editText = item.body; render(); } }),
-        el("button", { class: "tiny danger", text: "Delete", onclick: () => { state.deletingNoteId = item.id; render(); } })
-      )),
+      el("h2", { class: "headline", text: "Quick notes" }),
+      quickNotePicks((note) => applyNoteText(note.body), true),
       state.editingNoteId ? [
         textInput("note-edit", state.editText, (value) => { state.editText = value; }, { placeholder: "Quick note" }),
         green("Save", () => {

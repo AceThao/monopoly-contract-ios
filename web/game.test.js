@@ -436,4 +436,24 @@ function owner(store, propertyId) {
   assert.equal(store.db.accounts.length, 0);
 }
 
+{
+  const store = new GameStore(memoryStorage());
+  store.createTable("pin1", "Ada");
+  store.addPlayer("Bea", "blue");
+  store.sendContract(["boardwalk"], seat(store, "Bea").id, "Deal", false, null);
+  const contract = store.visibleContracts()[0];
+  store.saveTableNote(null, "Pay Friday", []);
+  const note = store.tableNotes()[0];
+  store.attachTableNote(note.id, contract.id);
+  assert.equal(store.notesOnContract(contract.id)[0].body, "Pay Friday");
+  store.createListing("loan", [], null, 1000, "100%", "", "");
+  const listing = store.visibleListings()[0];
+  store.attachListingNote(note.id, listing.id);
+  assert.equal(store.notesOnListing(listing.id)[0].id, note.id);
+  assert.equal(store.notesOnContract(contract.id).length, 1);
+  const guest = new GameStore(memoryStorage());
+  guest.installSlice(store.exportSlice());
+  assert.equal(guest.db.quickNotes[0].listingIds.length, 1);
+}
+
 console.log("game rules ok");
