@@ -861,7 +861,7 @@
     const who = sent
       ? "Sent to " + (contract.recipientName || "the other player")
       : (contract.recipientName || "Player");
-    return [el("div", { class: "contract-main" }, propertyLines(contract.propertyIds), el("p", { text: who })), contractColumns(contract, picks)];
+    return [el("div", { class: "contract-main" }, propertyLines(contract.propertyIds), el("p", { text: who }), historyNotes(contract)), contractColumns(contract, picks)];
   }
 
   function receiving() {
@@ -874,6 +874,7 @@
         el("div", { class: "contract-main" },
           propertyLines(contract.propertyIds),
           el("p", { text: "From " + contract.obligorName }),
+          historyNotes(contract),
           el("div", { class: "btn-row" },
             green("Accept", () => {
               run(() => store.acceptContract(contract.id));
@@ -888,7 +889,7 @@
             ghost("Counter", () => openNote({
               propertyIds: contract.propertyIds.slice(),
               recipientId: contract.obligorId,
-              draft: contract.body,
+              draft: "",
               priorId: contract.id,
               queuedAllowed: false,
               existingId: null,
@@ -909,6 +910,7 @@
         el("div", { class: "contract-main" },
           propertyLines(contract.propertyIds),
           el("p", { text: contract.obligorName + " and " + (contract.recipientName || "the other player") }),
+          historyNotes(contract),
           store.otherDelete(contract) && !store.myDelete(contract) ? el("p", { text: "The other player wants to delete this contract." }) : null,
           store.myDelete(contract) ? el("p", { text: "Waiting for the other player to delete." }) : null,
           ghost("Delete", () => { ui.tabState.deleteId = contract.id; render(); })
@@ -918,35 +920,46 @@
     );
   }
 
+  function historyNotes(contract) {
+    const thread = store.contractThread(contract);
+    if (!thread.length) return null;
+    return el("div", { class: "thread" }, thread.map((item) => el("div", { class: "thread-note" },
+      item.name ? el("p", { class: "fine", text: item.name }) : null,
+      el("p", { class: "pre", text: item.body })
+    )));
+  }
+
   function chatView() {
     const state = ui.tabState;
     const group = !state.privateWith;
+    const other = store.db.seats.find((seat) => seat.id === state.privateWith);
     const messages = store.messages(group ? null : state.privateWith);
     return el("div", { class: "chat" },
       el("div", { class: "chat-head" },
-        el("h1", { class: "h2", text: group ? "Table chat" : "Private with " + ((store.db.seats.find((seat) => seat.id === state.privateWith) || {}).displayName || "player") }),
+        el("h1", { class: "h2", text: group ? "Public" : "Private with " + (other ? other.displayName : "player") })
+      ),
+      el("p", { class: "fine chat-room", text: group ? "Everyone at the table sees the public room." : "Only you and " + (other ? other.displayName : "that player") + " see this private chat." }),
+      el("div", { class: "scroller" }, el("div", { class: "chips" }, [
         el("button", {
-          class: "link",
-          text: "Table",
-          style: (group ? "color:#143d32" : "color:#5e584f") + ";font-size:15px",
+          class: "chip" + (group ? " on" : ""),
+          text: "Public",
           onclick: () => {
             state.privateWith = "";
             ui.lastChatCount = -1;
             store.markChat(true, null);
             render();
           },
-        })
-      ),
-      el("div", { class: "scroller" }, el("div", { class: "chips" }, store.seated.filter((seat) => seat.id !== store.me.id).map((seat) => el("button", {
+        }),
+      ].concat(store.seated.filter((seat) => seat.id !== store.me.id).map((seat) => el("button", {
         class: "chip" + (state.privateWith === seat.id ? " on" : ""),
-        text: seat.displayName,
+        text: "Private · " + seat.displayName,
         onclick: () => {
           state.privateWith = seat.id;
           ui.lastChatCount = -1;
           store.markChat(false, seat.id);
           render();
         },
-      })))),
+      }))))),
       el("div", { class: "content", "data-scroll": "chat" }, el("div", { class: "pad" }, messages.map((message) => {
         if (message.kind === "system") return el("p", { class: "system", text: message.body });
         const mine = message.senderId === store.me.id;
@@ -956,7 +969,7 @@
         );
       }))),
       el("div", { class: "composer" },
-        textInput("chat-draft", state.draft, (value) => { state.draft = value; }, { placeholder: group ? "Message everyone" : "Private message" }),
+        textInput("chat-draft", state.draft, (value) => { state.draft = value; }, { placeholder: group ? "Public message" : "Private message" }),
         green("Send", () => {
           run(() => {
             store.sendChat(state.draft, group ? null : state.privateWith);
@@ -1273,10 +1286,18 @@
     const state = ui.tabState;
     const context = state.noteContext;
     const recipient = store.db.seats.find((seat) => seat.id === context.recipientId);
+    const prior = context.priorId ? store.db.contracts.find((item) => item.id === context.priorId) : null;
+    const history = prior ? store.contractThread(prior) : [];
     return sheet(context.priorId ? "Counter" : "Contract", "sheet-note", () => { state.showNote = false; render(); }, [
       propertyLines(context.propertyIds).map((line) => line),
       recipient ? el("p", { class: "muted", text: recipient.displayName }) : null,
-      areaInput("note-body", state.note, (value) => { state.note = value; }, { placeholder: "Contract note" }),
+      history.length ? el("h2", { class: "headline", text: "History" }) : null,
+      history.length ? el("div", { class: "thread" }, history.map((item) => el("div", { class: "thread-note" },
+        item.name ? el("p", { class: "fine", text: item.name }) : null,
+        el("p", { class: "pre", text: item.body })
+      ))) : null,
+      context.priorId ? el("h2", { class: "headline", text: "Your counter" }) : null,
+      areaInput("note-body", state.note, (value) => { state.note = value; }, { placeholder: context.priorId ? "Add your counter under the history" : "Contract note" }),
       el("h2", { class: "headline", text: "Quick notes" }),
       quickNotePicks((note) => applyNoteText(note.body), true),
       state.editingNoteId ? [

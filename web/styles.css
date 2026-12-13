@@ -176,6 +176,10 @@ textarea { min-height: 88px; resize: vertical; }
 .pre { white-space: pre-wrap; margin: 0; }
 .chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 0; }
+.chat-room { margin: 4px 16px 0; }
+.thread { display: flex; flex-direction: column; gap: 8px; }
+.thread-note { background: #fffdf8; border: 1px solid #e4d8c4; border-radius: 10px; padding: 8px 10px; }
+.thread-note .fine { margin: 0 0 4px; }
 .chips { display: flex; gap: 8px; width: max-content; padding: 8px 16px; }
 .chip {
   border: 0; border-radius: 999px; padding: 6px 10px; background: #fffdf8; color: #1c1915;

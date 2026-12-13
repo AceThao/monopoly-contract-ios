@@ -814,17 +814,18 @@
       if (!propertyIds.length) throw new GameError("Pick a property");
       const recipient = this.db.seats.find((item) => item.id === recipientId && item.tableId === this.me.tableId && !item.removed);
       if (!recipient || recipient.id === this.me.id) throw new GameError("Pick another player");
+      const thread = [{ name: this.me.displayName, body: text, at: nowIso() }];
       if (priorId) {
         const prior = this.db.contracts.find((item) => item.id === priorId && item.tableId === this.me.tableId && item.active);
         if (!prior || (prior.obligorId !== this.me.id && prior.recipientId !== this.me.id)) {
           throw new GameError("Contract not found");
         }
         if (prior.accepted) throw new GameError("That contract is already accepted");
-        if (prior.body !== "" && !text.includes(prior.body)) {
-          text = prior.body.trim() + "\n" + text;
-        }
+        const history = this.contractThread(prior).map((item) => ({ name: item.name, body: item.body, at: item.at }));
+        thread.unshift(...history);
         prior.active = false;
       }
+      if (thread.length > 1) text = thread.map((item) => item.body).join("\n");
       const names = propertyIds.map((id) => Catalog.property(id)?.name).filter(Boolean);
       let title = names.join(", ");
       if (Array.from(title).length > 80) title = Array.from(title).slice(0, 77).join("") + "...";
@@ -834,6 +835,7 @@
         propertyIds: propertyIds.slice(),
         title,
         body: text,
+        thread: thread.map((item) => ({ name: item.name, body: item.body, at: item.at })),
         quickNotes: [],
         obligorId: this.me.id,
         obligorName: this.me.displayName,
@@ -848,10 +850,24 @@
         active: true,
         createdAt: nowIso(),
       });
-      if (this.account && Array.from(text).length <= 200 && !queued && text !== "") {
-        try { this.addNote(text); } catch (e) { /* a note failure does not unsend the contract */ }
+      const newest = thread[thread.length - 1].body;
+      if (this.account && Array.from(newest).length <= 200 && !queued && newest !== "") {
+        try { this.addNote(newest); } catch (e) { /* a note failure does not unsend the contract */ }
       }
       this.save();
+    }
+
+    contractThread(contract) {
+      if (!contract) return [];
+      if (Array.isArray(contract.thread) && contract.thread.length) {
+        return contract.thread.filter((item) => item && item.body).map((item) => ({
+          name: item.name || contract.obligorName || "",
+          body: item.body,
+          at: item.at || "",
+        }));
+      }
+      if (!contract.body) return [];
+      return [{ name: contract.obligorName || "", body: contract.body, at: contract.createdAt || "" }];
     }
 
     contractNotes(contract) {

@@ -377,6 +377,15 @@ function owner(store, propertyId) {
   const counter = store.visibleContracts()[0];
   assert.match(counter.body, /First draft\nPlus tax/);
   assert.equal(counter.obligorName, "Bea");
+  assert.deepEqual(counter.thread.map((item) => item.body), ["First draft", "Plus tax"]);
+  assert.equal(counter.thread[0].name, "Player");
+  assert.equal(counter.thread[1].name, "Bea");
+  const ada = prior.obligorId;
+  store.useSeat(ada);
+  store.sendContract(["ventnor"], counter.obligorId, "Deal", false, counter.id);
+  const again = store.visibleContracts()[0];
+  assert.deepEqual(again.thread.map((item) => item.body), ["First draft", "Plus tax", "Deal"]);
+  assert.equal(again.body, "First draft\nPlus tax\nDeal");
 }
 
 {
