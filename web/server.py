@@ -7,12 +7,14 @@ import json
 import os
 import re
 import threading
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 STORE = Path(os.environ.get("TABLE_STORE", ROOT.parent / ".table-sync.json"))
 CODE = re.compile(r"^[A-Z0-9]{4}$")
+HOLD_SECONDS = 24 * 60 * 60
 LOCK = threading.Lock()
 ROOMS = {}
 
@@ -30,6 +32,61 @@ def load_rooms():
 
 def write_rooms():
     STORE.write_text(json.dumps(ROOMS))
+
+
+def drop_expired(code, room, now):
+    """Caller holds LOCK. A code with players stays. An empty game is kept for 24 hours."""
+    if not room:
+        return None
+    if active_seats(room.get("slice")):
+        return room
+    stamp = room.get("emptyAt")
+    if not isinstance(stamp, (int, float)):
+        room["emptyAt"] = now
+        write_rooms()
+        return room
+    if now - float(stamp) >= HOLD_SECONDS:
+        ROOMS.pop(code, None)
+        write_rooms()
+        return None
+    return room
+
+
+def update_room(code, rev, slice_, now=None):
+    """Share the table. Returns (status, payload). Does not drop contracts while the code is held."""
+    now = time.time() if now is None else now
+    slice_ = public_slice(slice_)
+    seated = active_seats(slice_)
+    with LOCK:
+        room = drop_expired(code, ROOMS.get(code), now)
+        room_open = bool(room and active_seats(room.get("slice")))
+        if not seated:
+            if room_open and room["rev"] != rev:
+                return 409, {"rev": room["rev"], "slice": room["slice"]}
+            if room is None:
+                return 200, {"rev": 0, "released": True, "slice": None}
+            room["slice"] = slice_
+            if not isinstance(room.get("emptyAt"), (int, float)):
+                room["emptyAt"] = now
+            room["rev"] = int(room.get("rev") or 0) + 1
+            ROOMS[code] = room
+            write_rooms()
+            return 200, {"rev": room["rev"], "slice": room["slice"], "held": True}
+        if room is None:
+            if rev != 0:
+                return 409, {"rev": 0, "released": True, "slice": None}
+            current = {"rev": 1, "slice": slice_, "emptyAt": None}
+            ROOMS[code] = current
+            write_rooms()
+            return 200, {"rev": 1, "slice": slice_}
+        if rev == 0 or room.get("rev") != rev:
+            return 409, {"rev": room["rev"], "slice": room["slice"]}
+        room["slice"] = slice_
+        room["emptyAt"] = None
+        room["rev"] = int(room["rev"]) + 1
+        ROOMS[code] = room
+        write_rooms()
+        return 200, {"rev": room["rev"], "slice": slice_}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -68,15 +125,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(404)
             return
         with LOCK:
-            room = ROOMS.get(code)
-            if room and not active_seats(room.get("slice")):
-                ROOMS.pop(code, None)
-                write_rooms()
-                room = None
-        if not room:
+            room = drop_expired(code, ROOMS.get(code), time.time())
+            payload = None if not room else {"rev": room["rev"], "slice": room["slice"]}
+        if not payload:
             self.send_json(404, {"error": "No table uses that code."})
             return
-        self.send_json(200, {"rev": room["rev"], "slice": room["slice"]})
+        self.send_json(200, payload)
 
     def do_PUT(self):
         code = self.table_code()
@@ -105,37 +159,8 @@ class Handler(SimpleHTTPRequestHandler):
         if table.get("code") != code or not table.get("id"):
             self.send_error(400)
             return
-        slice_ = public_slice(slice_)
-        seated = active_seats(slice_)
-        with LOCK:
-            room = ROOMS.get(code)
-            room_open = bool(room and active_seats(room.get("slice")))
-            if not seated:
-                if room_open and room["rev"] != rev:
-                    current = {"rev": room["rev"], "slice": room["slice"]}
-                    self.send_json(409, current)
-                    return
-                if room is not None:
-                    ROOMS.pop(code, None)
-                    write_rooms()
-                current = {"rev": 0, "released": True, "slice": slice_}
-            elif room is None or not room_open:
-                if rev != 0 and room is None:
-                    current = {"rev": 0, "released": True, "slice": None}
-                    self.send_json(409, current)
-                    return
-                current = {"rev": 1, "slice": slice_}
-                ROOMS[code] = current
-                write_rooms()
-            elif rev == 0 or room["rev"] != rev:
-                current = {"rev": room["rev"], "slice": room["slice"]}
-                self.send_json(409, current)
-                return
-            else:
-                current = {"rev": rev + 1, "slice": slice_}
-                ROOMS[code] = current
-                write_rooms()
-        self.send_json(200, current)
+        status, current = update_room(code, rev, slice_)
+        self.send_json(status, current)
 
     def table_code(self):
         path = self.path.split("?", 1)[0]

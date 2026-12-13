@@ -25,6 +25,7 @@
     addColor: "blue",
     username: "",
     password: "",
+    createName: "",
     startCode: "",
     joinCode: "",
     joinName: "",
@@ -33,7 +34,12 @@
     joinMiss: false,
     inLobby: false,
     lastChatCount: -1,
+    showNotes: false,
+    noteDraft: "",
+    noteEditId: null,
+    noteContracts: [],
   };
+  const LOGIN_KEY = "monopolyContractLogin";
   let lastPlaying = false;
   let tickTimer = null;
   let armedBanner = null;
@@ -193,18 +199,18 @@
     if (asked.length !== 4 || store.playing) return;
     TableSync.getTable(asked).then(function (remote) {
       if (ui.joinCode !== asked || store.playing) return;
-      const open = remote && (remote.slice.seats || []).some(function (seat) { return !seat.removed; });
-      const miss = !open;
-      const rev = open ? remote.rev : 0;
-      const changed = ui.looking || ui.joinMiss !== miss || (open && rev !== joinRev);
+      const alive = !!(remote && remote.slice && remote.slice.table);
+      const miss = !alive;
+      const rev = alive ? remote.rev : 0;
+      const changed = ui.looking || ui.joinMiss !== miss || (alive && rev !== joinRev);
       ui.looking = false;
       ui.joinMiss = miss;
-      if (open && rev !== joinRev) {
+      if (alive && rev !== joinRev) {
         joinRev = rev;
         store.installSlice(remote.slice);
         if (!store.table || store.table.code === remote.slice.table.code) store.roomRev = remote.rev;
       }
-      if (!open) joinRev = 0;
+      if (!alive) joinRev = 0;
       if (changed) {
         if (fieldFocused()) paintJoin();
         else renderSoon();
@@ -257,8 +263,6 @@
   }
 
   function resetGateFields() {
-    ui.username = "";
-    ui.password = "";
     ui.startCode = "";
     ui.joinCode = "";
     ui.joinName = store.account ? store.account.username : "";
@@ -353,6 +357,7 @@
     } else if (playing) {
       if (ui.showPhone) nodes.push(phoneSheet());
       if (ui.showAdd) nodes.push(addSheet());
+      if (ui.showNotes) nodes.push(notesSheet());
       tabSheets().forEach((sheet) => nodes.push(sheet));
       if (showStay()) nodes.push(staySheet());
       if (showEnd()) nodes.push(endSheet());
@@ -363,15 +368,38 @@
     return nodes;
   }
 
+  function loadLogin() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LOGIN_KEY) || "null");
+      if (!saved || typeof saved !== "object") return;
+      if (typeof saved.username === "string") ui.username = saved.username;
+      if (typeof saved.password === "string") ui.password = saved.password;
+      if (typeof saved.createName === "string") ui.createName = saved.createName;
+    } catch (error) { /* a private browser still keeps the account database */ }
+  }
+
+  function rememberLogin() {
+    try {
+      let prior = {};
+      try { prior = JSON.parse(localStorage.getItem(LOGIN_KEY) || "{}") || {}; } catch (error) { prior = {}; }
+      if (!prior || typeof prior !== "object") prior = {};
+      prior.username = ui.username;
+      prior.password = ui.password;
+      prior.createName = ui.createName;
+      localStorage.setItem(LOGIN_KEY, JSON.stringify(prior));
+    } catch (error) { /* the account database is unchanged */ }
+  }
+
   function gate() {
     return el("div", { class: "shell" }, el("div", { class: "content", "data-scroll": "gate" }, el("div", { class: "pad-lg" },
       el("p", { class: "kicker", text: "MONOPOLY CONTRACT" }),
       el("h1", { class: "h-large", text: "Monopoly Contract" }),
       el("p", { class: "muted", text: "Make an account or play for fun." }),
-      accountCard(),
       store.me ? green("Continue " + (store.me.displayName || ""), () => { store.continuePlaying(); render(); }) : null,
-      startCard(),
-      joinCard()
+      el("div", { class: "gate-split" },
+        accountCard(),
+        el("div", { class: "gate-play" }, joinCard(), startCard())
+      )
     )));
   }
 
@@ -383,28 +411,28 @@
       );
     }
     return el("div", { class: "card" },
-      labeled("Username", textInput("gate-username", ui.username, (value) => { ui.username = value; }, { autocapitalize: "none", autocomplete: "username" })),
-      labeled("Password", textInput("gate-password", ui.password, (value) => { ui.password = value; }, { type: "password", autocomplete: "current-password" })),
-      green("Create account", () => { run(() => store.register(ui.username, ui.password)); render(); }),
-      ghost("Sign in", () => { run(() => store.login(ui.username, ui.password)); render(); })
+      labeled("Username", textInput("gate-username", ui.username, (value) => { ui.username = value; rememberLogin(); }, { autocapitalize: "none", autocomplete: "username" })),
+      labeled("Password", textInput("gate-password", ui.password, (value) => { ui.password = value; rememberLogin(); }, { type: "password", autocomplete: "current-password" })),
+      green("Create account", () => { rememberLogin(); run(() => store.register(ui.username, ui.password)); render(); }),
+      ghost("Sign in", () => { rememberLogin(); run(() => store.login(ui.username, ui.password)); render(); })
     );
   }
 
   function startCard() {
     return el("div", { class: "card" },
-      el("h2", { class: "h3", text: "Start a table" }),
-      labeled("Code", textInput("gate-start", ui.startCode, (value) => { ui.startCode = value.toUpperCase().slice(0, 4); }, { class: "code", maxlength: "4", autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
-      el("p", { class: "fine", text: "4 letters or numbers. Leave it blank for a random one. Another phone or computer joins with that code." }),
-      green("Create table", () => {
+      el("h2", { class: "h3", text: "Create a table" }),
+      labeled("Username", textInput("gate-create-name", ui.createName, (value) => { ui.createName = value; rememberLogin(); }, { autocapitalize: "words", autocomplete: "nickname", placeholder: "Username" })),
+      labeled("Code", textInput("gate-start", ui.startCode, (value) => { ui.startCode = value.slice(0, 4); }, { class: "code", maxlength: "4", autocapitalize: "off", autocomplete: "off", placeholder: "A1B2" })),
+      el("p", { class: "fine", text: "4 numbers or letters. A code still in use cannot be created again." }),
+      green("Create", () => {
         runAsync(async () => {
-          const typed = ui.startCode.trim();
+          const typed = ui.startCode.trim().toUpperCase();
           if (typed) {
             const existing = await TableSync.getTable(typed);
-            const open = existing && (existing.slice.seats || []).some(function (seat) { return !seat.removed; });
-            if (open) throw new GameError("That code is already used.");
+            if (existing) throw new GameError("That code is already used.");
           }
           store.roomRev = 0;
-          store.createTable(ui.startCode);
+          store.createTable(typed, ui.createName);
           await TableSync.settled();
           if (!store.table) throw new GameError(store.banner || "That code is already used.");
           const live = await TableSync.getTable(store.table.code);
@@ -422,7 +450,7 @@
   function joinCard() {
     return el("div", { class: "card" },
       el("h2", { class: "h3", text: "Join a table" }),
-      labeled("Code", textInput("gate-join-code", ui.joinCode, (value) => { ui.joinCode = value.toUpperCase().slice(0, 4); lookUpTable(); paintJoin(); }, { class: "code", maxlength: "4", autocapitalize: "characters", autocomplete: "off", placeholder: "CODE" })),
+      labeled("Code", textInput("gate-join-code", ui.joinCode, (value) => { ui.joinCode = value.slice(0, 4); lookUpTable(); paintJoin(); }, { class: "code", maxlength: "4", autocapitalize: "off", autocomplete: "off", placeholder: "CODE" })),
       el("p", { class: "fine", "data-join-hint": "yes", text: joinHint() }),
       labeled("Name", textInput("gate-join-name", ui.joinName, (value) => { ui.joinName = value; }, { placeholder: store.account?.username || "Player" })),
       el("div", { class: "label", text: "Color" }),
@@ -431,8 +459,7 @@
         const name = ui.joinName || (store.account ? store.account.username : "");
         runAsync(async () => {
           const remote = await TableSync.getTable(ui.joinCode);
-          const open = remote && (remote.slice.seats || []).some(function (seat) { return !seat.removed; });
-          if (!open) throw new GameError("No table uses that code.");
+          if (!remote || !remote.slice || !remote.slice.table) throw new GameError("No table uses that code.");
           store.installSlice(remote.slice);
           store.roomRev = remote.rev;
           store.join(ui.joinCode, name, ui.joinColor);
@@ -499,7 +526,7 @@
       el("div", { class: "content", "data-scroll": "lobby" }, el("div", { class: "pad-lg" },
         el("p", { class: "kicker", text: "LOBBY" }),
         el("h1", { class: "h-large", text: store.table ? store.table.code : "" }),
-        el("p", { class: "muted", text: "Share this code. Anyone with it can sit down. The code stays taken while someone is still here, and it can be used again after everyone leaves." }),
+        el("p", { class: "muted", text: "Share this code. It stays with this game while anyone is still here. After everybody leaves, the code and its contracts stay for 24 hours, then the code can start a new game." }),
         el("div", { class: "card" },
           el("h2", { class: "h3", text: "Sitting down" }),
           store.seated.length
@@ -526,7 +553,8 @@
           el("p", { class: "kicker small", text: "MONOPOLY CONTRACT" }),
           el("div", { class: "h2", text: store.table ? store.table.code : "" })
         ),
-        el("div", { class: "row" },
+        el("div", { class: "row top-links" },
+          el("button", { class: "link", text: "Quick note", onclick: () => { ui.showNotes = true; render(); } }),
           el("button", { class: "link", text: "Lobby", onclick: () => { ui.inLobby = true; render(); } }),
           el("button", { class: "link", text: "This phone", onclick: () => { ui.showPhone = true; render(); } }),
           el("button", { class: "link danger", text: "Leave game", onclick: () => { ui.confirmLeave = true; render(); } })
@@ -717,36 +745,12 @@
   }
 
   function contractColumns(contract) {
-    const notes = store.contractNotes(contract);
-    return el("div", { class: "note-stack" }, notes.map((note) => el("div", { class: "note-columns", onclick: (event) => event.stopPropagation() },
-      textInput("contract-note-" + draftKey(contract, note), noteValue(contract, note), (value) => {
-        const key = draftKey(contract, note);
-        ui.tabState.noteDrafts[key] = value;
-        ui.tabState.noteDrafts[key + ":dirty"] = true;
-      }, { placeholder: "Quick note", "aria-label": "Quick note" }),
-      el("button", {
-        class: "add-note",
-        text: "+",
-        "aria-label": "Add another note",
-        onclick: (event) => {
-          event.stopPropagation();
-          run(() => store.addContractNote(contract.id));
-          render();
-        },
-      }),
-      el("div", { class: "note-actions" },
-        el("button", {
-          class: "tiny",
-          text: "Edit",
-          onclick: (event) => { event.stopPropagation(); saveContractNote(contract, note); },
-        }),
-        el("button", {
-          class: "tiny danger",
-          text: "Delete",
-          onclick: (event) => { event.stopPropagation(); removeNote(contract, note); },
-        })
-      )
-    )));
+    const notes = store.notesOnContract(contract.id);
+    return el("div", { class: "note-stack", onclick: (event) => event.stopPropagation() },
+      notes.length
+        ? notes.map((note) => el("p", { class: "note-beside", text: note.body }))
+        : el("p", { class: "fine", text: "No quick note" })
+    );
   }
 
   function contractCard(contract, sent) {
@@ -890,10 +894,9 @@
         labeled("Asking price", textInput("put-price", state.price, (value) => { state.price = value; }, { inputmode: "numeric", placeholder: "2500" })),
         labeled("Special conditions", areaInput("put-details", state.details, (value) => { state.details = value; }, { placeholder: "Special conditions" })),
       ] : [
-        labeled("Amount", textInput("put-amount", state.amount, (value) => { state.amount = value; }, { inputmode: "numeric", placeholder: "500" })),
-        labeled("Interest %", textInput("put-interest", state.interest, (value) => { state.interest = value; }, { inputmode: "decimal", placeholder: "10" })),
-        el("div", { class: "label", text: "Total" }),
-        el("p", { class: "h3", text: total || "Total shows after the amount and interest." }),
+        labeled("Amount", textInput("put-amount", state.amount, (value) => { state.amount = value; paintYield(); }, { inputmode: "numeric", placeholder: "1000" })),
+        labeled("Interest rate", textInput("put-interest", state.interest, (value) => { state.interest = value; paintYield(); }, { inputmode: "decimal", placeholder: "100" })),
+        el("p", { class: "fine yield", "data-loan-yield": "yes", "aria-readonly": "true", text: total || "The payback shows after the amount and interest." }),
       ],
       labeled("What you want in exchange", areaInput("put-wanted", state.wanted, (value) => { state.wanted = value; }, { placeholder: "Example: Park Place, or nothing if this is a loan" })),
       green("Publish listing", () => {
@@ -1053,6 +1056,76 @@
         render();
       }),
     ], true);
+  }
+
+  function paintYield() {
+    const node = root.querySelector("[data-loan-yield]");
+    if (!node || !ui.tabState) return;
+    const line = Catalog.loanMath(strictInt(ui.tabState.amount), ui.tabState.interest);
+    node.textContent = line || "The payback shows after the amount and interest.";
+  }
+
+  function notesSheet() {
+    const notes = store.tableNotes();
+    const contracts = store.visibleContracts();
+    return sheet("Quick note", "sheet-notes", () => { ui.showNotes = false; render(); }, [
+      labeled("Quick note", textInput("quick-note-body", ui.noteDraft, (value) => { ui.noteDraft = value; }, { placeholder: "Quick note" })),
+      el("div", { class: "label", text: "Attach to contracts" }),
+      contracts.length ? null : el("p", { class: "fine", text: "Make a contract, then select it here. One note can sit on several." }),
+      contracts.map((contract) => {
+        const on = ui.noteContracts.includes(contract.id);
+        return el("button", {
+          class: "plain",
+          onclick: (event) => {
+            toggle(ui.noteContracts, contract.id);
+            const box = event.currentTarget.querySelector(".box");
+            const picked = ui.noteContracts.includes(contract.id);
+            if (box) {
+              box.className = "box" + (picked ? " on" : "");
+              box.textContent = picked ? "✓" : "";
+            }
+          },
+        },
+          el("span", { class: "box" + (on ? " on" : ""), text: on ? "✓" : "" }),
+          el("span", { text: contract.title || "Contract" })
+        );
+      }),
+      green(ui.noteEditId ? "Save" : "Add note", () => {
+        run(() => store.saveTableNote(ui.noteEditId, ui.noteDraft, ui.noteContracts.slice()));
+        if (!store.banner) {
+          ui.noteEditId = null;
+          ui.noteDraft = "";
+          ui.noteContracts = [];
+        }
+        render();
+      }),
+      notes.map((note) => el("div", { class: "note-line" },
+        el("p", { class: "note-copy", text: note.body }),
+        el("button", {
+          class: "tiny",
+          text: "Edit",
+          onclick: () => {
+            ui.noteEditId = note.id;
+            ui.noteDraft = note.body;
+            ui.noteContracts = (note.contractIds || []).slice();
+            render();
+          },
+        }),
+        el("button", {
+          class: "tiny danger",
+          text: "Delete",
+          onclick: () => {
+            run(() => store.deleteTableNote(note.id));
+            if (ui.noteEditId === note.id) {
+              ui.noteEditId = null;
+              ui.noteDraft = "";
+              ui.noteContracts = [];
+            }
+            render();
+          },
+        })
+      ))
+    ]);
   }
 
   function openNote(context) {
@@ -1268,6 +1341,7 @@
 
   ui.tabState = freshTabState();
   resetGateFields();
+  loadLogin();
   render();
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 })();

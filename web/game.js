@@ -206,6 +206,7 @@
       agreements: [],
       messages: [],
       passes: [],
+      quickNotes: [],
       seen: { receiving: {}, chat: {} },
     };
   }
@@ -316,7 +317,54 @@
       this.save();
     }
 
-    createTable(raw) {
+    tableNotes() {
+      if (!this.me) return [];
+      if (!Array.isArray(this.db.quickNotes)) this.db.quickNotes = [];
+      return this.db.quickNotes.filter((item) => item.tableId === this.me.tableId);
+    }
+
+    notesOnContract(contractId) {
+      return this.tableNotes().filter((item) => Array.isArray(item.contractIds) && item.contractIds.includes(contractId));
+    }
+
+    saveTableNote(id, body, contractIds) {
+      if (!this.me) throw new GameError("Join a table first.");
+      const text = this.cleanNote(body);
+      if (!Array.isArray(this.db.quickNotes)) this.db.quickNotes = [];
+      const allowed = new Set(this.visibleContracts().map((item) => item.id));
+      const ids = [];
+      (contractIds || []).forEach((item) => {
+        if (allowed.has(item) && !ids.includes(item)) ids.push(item);
+      });
+      if (id) {
+        const note = this.db.quickNotes.find((item) => item.id === id && item.tableId === this.me.tableId);
+        if (!note) throw new GameError("That quick note is not yours.");
+        note.body = text;
+        note.contractIds = ids;
+        note.updatedAt = nowIso();
+      } else {
+        this.db.quickNotes.push({
+          id: uuid(),
+          tableId: this.me.tableId,
+          body: text,
+          contractIds: ids,
+          createdAt: nowIso(),
+          updatedAt: nowIso(),
+        });
+      }
+      this.save();
+    }
+
+    deleteTableNote(id) {
+      if (!this.me) throw new GameError("That quick note is not yours.");
+      if (!Array.isArray(this.db.quickNotes)) this.db.quickNotes = [];
+      const before = this.db.quickNotes.length;
+      this.db.quickNotes = this.db.quickNotes.filter((item) => !(item.id === id && item.tableId === this.me.tableId));
+      if (this.db.quickNotes.length === before) throw new GameError("That quick note is not yours.");
+      this.save();
+    }
+
+    createTable(raw, rawName) {
       let code;
       if (String(raw).trim() === "") {
         code = this.freshCode();
@@ -333,7 +381,8 @@
       for (const property of Catalog.properties) {
         this.db.ownership.push({ tableId: table.id, propertyId: property.id, ownerId: null });
       }
-      const name = this.account ? this.account.username : "Player";
+      let name = this.account ? this.account.username : "Player";
+      if (rawName != null && String(rawName).trim() !== "") name = this.cleanDisplayName(rawName);
       const color = this.firstFreeColor(table.id);
       const seat = this.newSeat(table.id, name, color, true);
       this.db.seats.push(seat);
@@ -1189,7 +1238,7 @@
         saved.seen = saved.seen || { receiving: {}, chat: {} };
         saved.seen.receiving = saved.seen.receiving || {};
         saved.seen.chat = saved.seen.chat || {};
-        for (const key of ["tables", "seats", "ownership", "shares", "contracts", "listings", "offers", "agreements", "messages", "passes"]) {
+        for (const key of ["tables", "seats", "ownership", "shares", "contracts", "listings", "offers", "agreements", "messages", "passes", "quickNotes"]) {
           if (!Array.isArray(saved[key])) saved[key] = [];
         }
         this.db = saved;
@@ -1249,6 +1298,7 @@
         agreements: pick(this.db.agreements),
         messages: pick(this.db.messages),
         passes: this.db.passes.filter((item) => seatIds.has(item.playerId) || listingIds.has(item.listingId)),
+        quickNotes: pick(this.db.quickNotes || []),
       }));
     }
 
@@ -1269,6 +1319,8 @@
       this.db.agreements = drop(this.db.agreements).concat(slice.agreements || []);
       this.db.messages = drop(this.db.messages).concat(slice.messages || []);
       this.db.passes = this.db.passes.filter((item) => !oldSeats.has(item.playerId) && !oldListings.has(item.listingId)).concat(slice.passes || []);
+      if (!Array.isArray(this.db.quickNotes)) this.db.quickNotes = [];
+      this.db.quickNotes = this.db.quickNotes.filter((item) => item.tableId !== id).concat(slice.quickNotes || []);
       if (this.seatId && !this.me) {
         this.seatId = null;
         this.playing = false;

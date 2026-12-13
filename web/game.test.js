@@ -22,6 +22,7 @@ assert.equal(Catalog.loanMath(null, "10"), "");
 assert.equal(Catalog.loanMath(0, "10"), "");
 assert.equal(Catalog.loanMath(100, ""), "");
 assert.equal(Catalog.loanMath(100, "nope"), "");
+assert.equal(Catalog.loanMath(1000, "100"), "$1,000 + $1,000 interest = $2,000 total");
 assert.equal(Catalog.property("boardwalk").name, "Boardwalk");
 assert.equal(Catalog.property("boardwalk").basePrice, 400);
 
@@ -393,6 +394,46 @@ function owner(store, propertyId) {
   host.installSlice(guest.exportSlice());
   assert.deepEqual(host.seated.map((item) => item.displayName), ["Ace", "Bea"]);
   assert.equal(host.account.username, "Ace");
+}
+
+{
+  const storage = memoryStorage();
+  storage.setItem("monopolyContractTable", JSON.stringify({
+    accounts: [{ id: "a1", username: "Ada", usernameKey: "ada", passwordHash: "hash", token: "tok", notes: [{ id: "n1", body: "saved note" }] }],
+  }));
+  const kept = new GameStore(storage);
+  assert.equal(kept.db.accounts.length, 1);
+  assert.equal(kept.db.accounts[0].notes[0].body, "saved note");
+  assert.equal(Array.isArray(kept.db.quickNotes), true);
+  kept.register("Bea", "secret");
+  assert.equal(kept.db.accounts.length, 2);
+  assert.equal(kept.db.accounts[0].username, "Ada");
+}
+
+{
+  const store = new GameStore(memoryStorage());
+  store.createTable("note", "Ada");
+  assert.equal(store.me.displayName, "Ada");
+  store.addPlayer("Bea", "blue");
+  store.sendContract(["boardwalk"], seat(store, "Bea").id, "Deal", false, null);
+  const contract = store.visibleContracts()[0];
+  store.saveTableNote(null, "Pay Friday", [contract.id]);
+  store.sendContract(["park_place"], seat(store, "Bea").id, "Other", false, null);
+  const other = store.visibleContracts().find((item) => item.body === "Other");
+  const note = store.tableNotes()[0];
+  store.saveTableNote(note.id, "Pay Friday", [contract.id, other.id]);
+  assert.equal(store.notesOnContract(contract.id)[0].body, "Pay Friday");
+  assert.equal(store.notesOnContract(other.id)[0].id, note.id);
+  const slice = store.exportSlice();
+  assert.equal(slice.quickNotes.length, 1);
+  assert.equal(slice.accounts, undefined);
+  const guest = new GameStore(memoryStorage());
+  guest.installSlice(slice);
+  assert.equal(guest.db.quickNotes[0].contractIds.length, 2);
+  assert.equal(guest.db.accounts.length, 0);
+  store.deleteTableNote(note.id);
+  assert.equal(store.tableNotes().length, 0);
+  assert.equal(store.db.accounts.length, 0);
 }
 
 console.log("game rules ok");
