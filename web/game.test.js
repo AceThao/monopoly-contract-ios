@@ -22,6 +22,7 @@ assert.equal(Catalog.loanMath(null, "10"), "");
 assert.equal(Catalog.loanMath(0, "10"), "");
 assert.equal(Catalog.loanMath(100, ""), "");
 assert.equal(Catalog.loanMath(100, "nope"), "");
+assert.equal(Catalog.loanMath(1000, "100"), "$1,000 + $1,000 interest = $2,000 total");
 assert.equal(Catalog.property("boardwalk").name, "Boardwalk");
 assert.equal(Catalog.property("boardwalk").basePrice, 400);
 
@@ -76,6 +77,10 @@ function owner(store, propertyId) {
   assert.equal(store.me, null);
   store.join(code, "Player", "blue");
   assert.equal(store.me.color, "blue");
+  assert.equal(store.db.seats.filter((item) => !item.removed).length, 1);
+  store.leave();
+  store.createTable(code);
+  assert.equal(store.table.code, code);
   assert.equal(store.db.seats.filter((item) => !item.removed).length, 1);
   store.leave();
   store.join(code, "Cam", "blue");
@@ -256,6 +261,15 @@ function owner(store, propertyId) {
   store.unsendContract(queued.id);
   store.sendContract(["boardwalk"], bea, "No rent this turn", false, null);
   assert.equal(store.account.notes[0].body, "No rent this turn");
+  const noted = store.visibleContracts().find((item) => item.body === "No rent this turn");
+  store.addContractNote(noted.id);
+  assert.equal(noted.quickNotes.length, 1);
+  store.updateContractNote(noted.id, noted.quickNotes[0].id, "Pay next turn");
+  assert.equal(noted.quickNotes[0].body, "Pay next turn");
+  assert.equal(store.contractNotes(noted).length, 2);
+  store.removeContractNote(noted.id, noted.quickNotes[0].id);
+  assert.equal(noted.quickNotes.length, 0);
+  assert.equal(fails(() => store.removeContractNote(noted.id, "missing")), "That quick note is not yours.");
   store.sendContract(["park_place"], bea, "No rent this turn", false, null);
   assert.equal(store.account.notes.length, 1);
   store.useSeat(bea);
@@ -363,6 +377,142 @@ function owner(store, propertyId) {
   const counter = store.visibleContracts()[0];
   assert.match(counter.body, /First draft\nPlus tax/);
   assert.equal(counter.obligorName, "Bea");
+  assert.deepEqual(counter.thread.map((item) => item.body), ["First draft", "Plus tax"]);
+  assert.equal(counter.thread[0].name, "Player");
+  assert.equal(counter.thread[1].name, "Bea");
+  const ada = prior.obligorId;
+  store.useSeat(ada);
+  store.sendContract(["ventnor"], counter.obligorId, "Deal", false, counter.id);
+  const again = store.visibleContracts()[0];
+  assert.deepEqual(again.thread.map((item) => item.body), ["First draft", "Plus tax", "Deal"]);
+  assert.equal(again.body, "First draft\nPlus tax\nDeal");
+}
+
+{
+  const host = new GameStore(memoryStorage());
+  host.register("Ace", "secret");
+  host.createTable("sync");
+  const slice = host.exportSlice();
+  assert.equal(slice.table.code, "SYNC");
+  assert.equal(slice.accounts, undefined);
+  assert.equal(JSON.stringify(slice).includes("secret"), false);
+  const guest = new GameStore(memoryStorage());
+  guest.installSlice(slice);
+  assert.equal(guest.preview("sync"), "Ace");
+  guest.join("sync", "Bea", "blue");
+  host.installSlice(guest.exportSlice());
+  assert.deepEqual(host.seated.map((item) => item.displayName), ["Ace", "Bea"]);
+  assert.equal(host.account.username, "Ace");
+}
+
+{
+  const storage = memoryStorage();
+  storage.setItem("monopolyContractTable", JSON.stringify({
+    accounts: [{ id: "a1", username: "Ada", usernameKey: "ada", passwordHash: "hash", token: "tok", notes: [{ id: "n1", body: "saved note" }] }],
+  }));
+  const kept = new GameStore(storage);
+  assert.equal(kept.db.accounts.length, 1);
+  assert.equal(kept.db.accounts[0].notes[0].body, "saved note");
+  assert.equal(Array.isArray(kept.db.quickNotes), true);
+  kept.register("Bea", "secret");
+  assert.equal(kept.db.accounts.length, 2);
+  assert.equal(kept.db.accounts[0].username, "Ada");
+}
+
+{
+  const store = new GameStore(memoryStorage());
+  store.createTable("note", "Ada");
+  assert.equal(store.me.displayName, "Ada");
+  store.addPlayer("Bea", "blue");
+  store.sendContract(["boardwalk"], seat(store, "Bea").id, "Deal", false, null);
+  const contract = store.visibleContracts()[0];
+  store.register("Ada", "secret1");
+  store.saveTableNote(null, "Pay Friday", [contract.id]);
+  store.sendContract(["park_place"], seat(store, "Bea").id, "Other", false, null);
+  const other = store.visibleContracts().find((item) => item.body === "Other");
+  const note = store.tableNotes().find((item) => item.body === "Pay Friday");
+  store.saveTableNote(note.id, "Pay Friday", [contract.id, other.id]);
+  assert.equal(store.notesOnContract(contract.id)[0].body, "Pay Friday");
+  assert.equal(store.notesOnContract(other.id)[0].id, note.id);
+  const slice = store.exportSlice();
+  assert.equal(slice.quickNotes, undefined);
+  assert.equal(slice.accounts, undefined);
+  const guest = new GameStore(memoryStorage());
+  guest.installSlice(slice);
+  guest.register("Bea", "secret2");
+  assert.equal(guest.tableNotes().length, 0);
+  assert.equal(store.tableNotes().some((item) => item.body === "Pay Friday"), true);
+  store.deleteTableNote(note.id);
+  assert.equal(store.tableNotes().some((item) => item.id === note.id), false);
+}
+
+{
+  const store = new GameStore(memoryStorage());
+  store.createTable("pin1", "Ada");
+  store.addPlayer("Bea", "blue");
+  store.register("Ada", "secret1");
+  store.sendContract(["boardwalk"], seat(store, "Bea").id, "Deal", false, null);
+  const contract = store.visibleContracts()[0];
+  store.saveTableNote(null, "Pay Friday", []);
+  const note = store.tableNotes()[0];
+  store.attachTableNote(note.id, contract.id);
+  assert.equal(store.notesOnContract(contract.id)[0].body, "Pay Friday");
+  store.createListing("loan", [], null, 1000, "100%", "", "");
+  const listing = store.visibleListings()[0];
+  store.attachListingNote(note.id, listing.id);
+  assert.equal(store.notesOnListing(listing.id)[0].id, note.id);
+  assert.equal(store.notesOnContract(contract.id).length, 1);
+  const slice = store.exportSlice();
+  assert.equal(slice.quickNotes, undefined);
+  const guest = new GameStore(memoryStorage());
+  guest.register("Bea", "secret2");
+  guest.installSlice(slice);
+  assert.equal(guest.tableNotes().length, 0);
+  assert.equal(store.notesOnListing(listing.id)[0].body, "Pay Friday");
+}
+
+{
+  const storage = memoryStorage();
+  storage.setItem("monopolyContractAccount", "tok");
+  storage.setItem("monopolyContractTable", JSON.stringify({
+    accounts: [{ id: "a1", username: "Ada", usernameKey: "ada", passwordHash: "hash", token: "tok", notes: [{ id: "n1", body: "saved note" }] }],
+    quickNotes: [{ id: "q1", tableId: "t1", body: "Pay Friday", contractIds: ["c1"] }],
+    tables: [], seats: [], ownership: [], shares: [], contracts: [], listings: [], offers: [], agreements: [], messages: [], passes: [],
+    seen: { receiving: {}, chat: {} },
+  }));
+  storage.setItem("monopolyContractLogin", JSON.stringify({ username: "Ada", password: "secret" }));
+  const kept = new GameStore(storage);
+  assert.equal(kept.account.username, "Ada");
+  assert.equal(kept.account.notes.some((item) => item.body === "saved note"), true);
+  assert.equal(kept.account.notes.some((item) => item.body === "Pay Friday"), true);
+  kept.installSlice({
+    table: { id: "t1", code: "NOTE" },
+    seats: [],
+    quickNotes: [{ id: "q2", body: "Not yours" }],
+    contracts: [],
+  });
+  assert.equal(kept.account.notes.some((item) => item.body === "Pay Friday"), true);
+  assert.equal(kept.account.notes.some((item) => item.body === "saved note"), true);
+  assert.equal(kept.tableNotes().some((item) => item.body === "Not yours"), false);
+  assert.equal(JSON.parse(storage.getItem("monopolyContractLogin")).username, "Ada");
+}
+
+{
+  const store = new GameStore(memoryStorage());
+  store.createTable("del1", "Ada");
+  store.addPlayer("Bea", "blue");
+  const ada = store.me.id;
+  const bea = seat(store, "Bea").id;
+  store.sendContract(["boardwalk"], bea, "Keep it", false, null);
+  store.useSeat(bea);
+  const contract = store.visibleContracts()[0];
+  store.acceptContract(contract.id);
+  assert.equal(store.deleteAgreement(contract.id), "waiting");
+  assert.equal(contract.active, true);
+  store.useSeat(ada);
+  assert.equal(store.otherDelete(contract), true);
+  assert.equal(store.deleteAgreement(contract.id), "removed");
+  assert.equal(contract.active, false);
 }
 
 console.log("game rules ok");

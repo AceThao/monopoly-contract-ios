@@ -206,6 +206,7 @@
       agreements: [],
       messages: [],
       passes: [],
+      quickNotes: [],
       seen: { receiving: {}, chat: {} },
     };
   }
@@ -213,6 +214,7 @@
   const SEAT_KEY = "monopolyContractSeat";
   const ACCOUNT_KEY = "monopolyContractAccount";
   const DB_KEY = "monopolyContractTable";
+  const NOTES_KEY = "monopolyContractNotes";
 
   class GameStore {
     constructor(storage) {
@@ -222,6 +224,7 @@
       this.seatId = null;
       this.playing = false;
       this.banner = null;
+      this.droppedNotes = new Set();
       this.load();
       this.accountToken = this.storage.getItem(ACCOUNT_KEY);
       this.seatId = this.storage.getItem(SEAT_KEY);
@@ -273,6 +276,7 @@
         throw new GameError("That username or password is wrong.");
       }
       this.accountToken = found.token;
+      this.adoptSharedNotes();
       this.save();
     }
 
@@ -311,25 +315,137 @@
       const index = this.accountIndex();
       if (!this.account || index < 0) throw new GameError("That quick note is not yours.");
       const before = this.db.accounts[index].notes.length;
+      this.droppedNotes.add(id);
       this.db.accounts[index].notes = this.db.accounts[index].notes.filter((item) => item.id !== id);
       if (this.db.accounts[index].notes.length === before) throw new GameError("That quick note is not yours.");
       this.save();
     }
 
-    createTable(raw) {
+    tableNotes() {
+      if (!this.account || !Array.isArray(this.account.notes)) return [];
+      return this.account.notes.filter((item) => item && item.body);
+    }
+
+    notesOnContract(contractId) {
+      return this.tableNotes().filter((item) => Array.isArray(item.contractIds) && item.contractIds.includes(contractId));
+    }
+
+    saveTableNote(id, body, contractIds) {
+      if (!this.account) throw new GameError("Sign in to keep a quick note.");
+      const text = this.cleanNote(body);
+      if (!Array.isArray(this.account.notes)) this.account.notes = [];
+      const allowed = new Set(this.visibleContracts().map((item) => item.id));
+      const ids = [];
+      (contractIds || []).forEach((item) => {
+        if (allowed.has(item) && !ids.includes(item)) ids.push(item);
+      });
+      if (id) {
+        const note = this.account.notes.find((item) => item.id === id);
+        if (!note) throw new GameError("That quick note is not yours.");
+        note.body = text;
+        note.contractIds = ids;
+        note.accountId = this.account.id;
+        note.updatedAt = nowIso();
+      } else {
+        this.account.notes.unshift({
+          id: uuid(),
+          accountId: this.account.id,
+          body: text,
+          contractIds: ids,
+          listingIds: [],
+          createdAt: nowIso(),
+          updatedAt: nowIso(),
+        });
+      }
+      this.save();
+    }
+
+    attachTableNote(id, contractId) {
+      const note = this.noteOnThisTable(id);
+      if (!this.visibleContracts().some((item) => item.id === contractId)) throw new GameError("That contract is not on this table.");
+      if (!Array.isArray(note.contractIds)) note.contractIds = [];
+      if (!note.contractIds.includes(contractId)) note.contractIds.push(contractId);
+      note.updatedAt = nowIso();
+      this.save();
+    }
+
+    attachListingNote(id, listingId) {
+      const note = this.noteOnThisTable(id);
+      const listing = this.db.listings.find((item) => item.id === listingId && item.tableId === this.me.tableId);
+      if (!listing) throw new GameError("That listing is not on this table.");
+      if (!Array.isArray(note.listingIds)) note.listingIds = [];
+      if (!note.listingIds.includes(listingId)) note.listingIds.push(listingId);
+      note.updatedAt = nowIso();
+      this.save();
+    }
+
+    notesOnListing(listingId) {
+      return this.tableNotes().filter((item) => Array.isArray(item.listingIds) && item.listingIds.includes(listingId));
+    }
+
+    noteOnThisTable(id) {
+      if (!this.account) throw new GameError("Sign in to keep a quick note.");
+      const note = this.tableNotes().find((item) => item.id === id);
+      if (!note) throw new GameError("That quick note is not yours.");
+      return note;
+    }
+
+    deleteTableNote(id) {
+      if (!this.account) throw new GameError("That quick note is not yours.");
+      if (!Array.isArray(this.account.notes)) this.account.notes = [];
+      const before = this.account.notes.length;
+      this.droppedNotes.add(id);
+      this.account.notes = this.account.notes.filter((item) => item.id !== id);
+      if (this.account.notes.length === before) throw new GameError("That quick note is not yours.");
+      this.save();
+    }
+
+    deleteAgreement(id) {
+      if (!this.me) throw new GameError("Contract not found");
+      const index = this.db.contracts.findIndex((item) => item.id === id && item.active);
+      if (index < 0) throw new GameError("Contract not found");
+      const row = this.db.contracts[index];
+      if (!row.accepted) throw new GameError("Only an agreed contract can be deleted");
+      if (row.obligorId !== this.me.id && row.recipientId !== this.me.id) {
+        throw new GameError("Only the two players on this contract can delete it");
+      }
+      if (row.obligorId === this.me.id) row.obligorDelete = true;
+      else row.recipientDelete = true;
+      const removed = row.obligorDelete && row.recipientDelete;
+      if (removed) row.active = false;
+      this.save();
+      return removed ? "removed" : "waiting";
+    }
+
+    myDelete(contract) {
+      if (!this.me || !contract) return false;
+      return contract.obligorId === this.me.id ? !!contract.obligorDelete : !!contract.recipientDelete;
+    }
+
+    otherDelete(contract) {
+      if (!this.me || !contract) return false;
+      return contract.obligorId === this.me.id ? !!contract.recipientDelete : !!contract.obligorDelete;
+    }
+
+    createTable(raw, rawName) {
       let code;
       if (String(raw).trim() === "") {
         code = this.freshCode();
       } else {
         code = this.cleanCode(raw);
-        if (this.db.tables.some((item) => item.code === code)) throw new GameError("That code is already used.");
+      }
+      const prior = this.db.tables.find((item) => item.code === code);
+      if (prior) {
+        if (this.codeTaken(code)) throw new GameError("That code is already used.");
+        this.removeTable(prior.id);
       }
       const table = { id: uuid(), code, createdAt: nowIso() };
       this.db.tables.push(table);
       for (const property of Catalog.properties) {
         this.db.ownership.push({ tableId: table.id, propertyId: property.id, ownerId: null });
       }
-      const name = this.account ? this.account.username : "Player";
+      let name = this.account ? this.account.username : "Player";
+      if (rawName != null && String(rawName).trim() !== "") name = this.cleanDisplayName(rawName);
       const color = this.firstFreeColor(table.id);
       const seat = this.newSeat(table.id, name, color, true);
       this.db.seats.push(seat);
@@ -367,6 +483,7 @@
     }
 
     leave() {
+      const tableId = this.table ? this.table.id : null;
       const index = this.db.seats.findIndex((item) => item.id === this.seatId);
       if (index < 0) return;
       this.db.seats[index].removed = true;
@@ -374,6 +491,7 @@
       this.seatId = null;
       this.playing = false;
       this.storage.removeItem(SEAT_KEY);
+      this.shareSlice = tableId ? this.exportSlice(tableId) : null;
       this.save();
     }
 
@@ -696,17 +814,18 @@
       if (!propertyIds.length) throw new GameError("Pick a property");
       const recipient = this.db.seats.find((item) => item.id === recipientId && item.tableId === this.me.tableId && !item.removed);
       if (!recipient || recipient.id === this.me.id) throw new GameError("Pick another player");
+      const thread = [{ name: this.me.displayName, body: text, at: nowIso() }];
       if (priorId) {
         const prior = this.db.contracts.find((item) => item.id === priorId && item.tableId === this.me.tableId && item.active);
         if (!prior || (prior.obligorId !== this.me.id && prior.recipientId !== this.me.id)) {
           throw new GameError("Contract not found");
         }
         if (prior.accepted) throw new GameError("That contract is already accepted");
-        if (prior.body !== "" && !text.includes(prior.body)) {
-          text = prior.body.trim() + "\n" + text;
-        }
+        const history = this.contractThread(prior).map((item) => ({ name: item.name, body: item.body, at: item.at }));
+        thread.unshift(...history);
         prior.active = false;
       }
+      if (thread.length > 1) text = thread.map((item) => item.body).join("\n");
       const names = propertyIds.map((id) => Catalog.property(id)?.name).filter(Boolean);
       let title = names.join(", ");
       if (Array.from(title).length > 80) title = Array.from(title).slice(0, 77).join("") + "...";
@@ -716,6 +835,8 @@
         propertyIds: propertyIds.slice(),
         title,
         body: text,
+        thread: thread.map((item) => ({ name: item.name, body: item.body, at: item.at })),
+        quickNotes: [],
         obligorId: this.me.id,
         obligorName: this.me.displayName,
         recipientId: recipient.id,
@@ -729,9 +850,71 @@
         active: true,
         createdAt: nowIso(),
       });
-      if (this.account && Array.from(text).length <= 200 && !queued && text !== "") {
-        try { this.addNote(text); } catch (e) { /* a note failure does not unsend the contract */ }
+      const newest = thread[thread.length - 1].body;
+      if (this.account && Array.from(newest).length <= 200 && !queued && newest !== "") {
+        try { this.addNote(newest); } catch (e) { /* a note failure does not unsend the contract */ }
       }
+      this.save();
+    }
+
+    contractThread(contract) {
+      if (!contract) return [];
+      if (Array.isArray(contract.thread) && contract.thread.length) {
+        return contract.thread.filter((item) => item && item.body).map((item) => ({
+          name: item.name || contract.obligorName || "",
+          body: item.body,
+          at: item.at || "",
+        }));
+      }
+      if (!contract.body) return [];
+      return [{ name: contract.obligorName || "", body: contract.body, at: contract.createdAt || "" }];
+    }
+
+    contractNotes(contract) {
+      const extras = Array.isArray(contract.quickNotes) ? contract.quickNotes : [];
+      return [{ id: "body", body: contract.body || "" }].concat(extras);
+    }
+
+    requireContract(id) {
+      if (!this.me) throw new GameError("Contract not found");
+      const contract = this.db.contracts.find((item) => item.id === id && item.active && item.tableId === this.me.tableId);
+      if (!contract || (contract.obligorId !== this.me.id && contract.recipientId !== this.me.id)) {
+        throw new GameError("Contract not found");
+      }
+      if (!Array.isArray(contract.quickNotes)) contract.quickNotes = [];
+      return contract;
+    }
+
+    addContractNote(id) {
+      const contract = this.requireContract(id);
+      if (contract.quickNotes.length >= 12) throw new GameError("That contract already has enough quick notes.");
+      contract.quickNotes.push({ id: uuid(), body: "" });
+      this.save();
+    }
+
+    updateContractNote(id, noteId, body) {
+      const contract = this.requireContract(id);
+      const text = String(body == null ? "" : body).trim();
+      if (Array.from(text).length > 2000) throw new GameError("Keep the note under 2000 characters.");
+      if (noteId === "body") {
+        if (!contract.queued && text === "") throw new GameError("Write the contract note.");
+        contract.body = text;
+        if (this.account && Array.from(text).length <= 200 && !contract.queued && text !== "") {
+          try { this.addNote(text); } catch (e) { /* the contract note still saves */ }
+        }
+      } else {
+        const note = contract.quickNotes.find((item) => item.id === noteId);
+        if (!note) throw new GameError("That quick note is not yours.");
+        note.body = text;
+      }
+      this.save();
+    }
+
+    removeContractNote(id, noteId) {
+      const contract = this.requireContract(id);
+      const before = contract.quickNotes.length;
+      contract.quickNotes = contract.quickNotes.filter((item) => item.id !== noteId);
+      if (contract.quickNotes.length === before) throw new GameError("That quick note is not yours.");
       this.save();
     }
 
@@ -805,7 +988,11 @@
         row.stayForId = waitingId;
         changed = true;
       }
-      if (changed) this.save();
+      if (changed) {
+        this.quietSync = true;
+        this.save();
+        this.quietSync = false;
+      }
       return changed;
     }
 
@@ -996,7 +1183,7 @@
       for (let n = 0; n < 10; n++) {
         let code = "";
         for (let i = 0; i < 4; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
-        if (!this.db.tables.some((item) => item.code === code)) return code;
+        if (!this.codeTaken(code)) return code;
       }
       throw new GameError("Could not make a code.");
     }
@@ -1130,16 +1317,172 @@
         saved.seen = saved.seen || { receiving: {}, chat: {} };
         saved.seen.receiving = saved.seen.receiving || {};
         saved.seen.chat = saved.seen.chat || {};
-        for (const key of ["tables", "seats", "ownership", "shares", "contracts", "listings", "offers", "agreements", "messages", "passes"]) {
+        for (const key of ["tables", "seats", "ownership", "shares", "contracts", "listings", "offers", "agreements", "messages", "passes", "quickNotes"]) {
           if (!Array.isArray(saved[key])) saved[key] = [];
         }
         this.db = saved;
+        this.restoreArchive();
+        this.adoptSharedNotes();
+        this.archiveNotes();
+        try { this.storage.setItem(DB_KEY, JSON.stringify(this.db)); } catch (e) { /* keep the notes even if the table file is full */ }
       } catch (e) { /* a bad save starts a fresh table */ }
     }
 
-    save() {
+    mergeNote(account, note) {
+      if (!account || !note || !note.body) return;
+      if (!Array.isArray(account.notes)) account.notes = [];
+      const found = account.notes.find((item) => item.id === note.id) || account.notes.find((item) => item.body === note.body);
+      const contractIds = Array.isArray(note.contractIds) ? note.contractIds.slice() : [];
+      const listingIds = Array.isArray(note.listingIds) ? note.listingIds.slice() : [];
+      if (!found) {
+        account.notes.push({
+          id: note.id || uuid(),
+          accountId: account.id,
+          body: note.body,
+          contractIds,
+          listingIds,
+          createdAt: note.createdAt || nowIso(),
+          updatedAt: note.updatedAt || nowIso(),
+        });
+        return;
+      }
+      found.accountId = account.id;
+      if (!Array.isArray(found.contractIds)) found.contractIds = [];
+      contractIds.forEach((item) => { if (!found.contractIds.includes(item)) found.contractIds.push(item); });
+      if (!Array.isArray(found.listingIds)) found.listingIds = [];
+      listingIds.forEach((item) => { if (!found.listingIds.includes(item)) found.listingIds.push(item); });
+    }
+
+    adoptSharedNotes() {
+      const token = this.accountToken || this.storage.getItem(ACCOUNT_KEY);
+      const signed = token ? this.db.accounts.find((item) => item.token === token) : null;
+      const notes = Array.isArray(this.db.quickNotes) ? this.db.quickNotes.slice() : [];
+      const keep = [];
+      notes.forEach((note) => {
+        if (!note || typeof note !== "object" || !note.body) return;
+        const owner = note.accountId ? this.db.accounts.find((item) => item.id === note.accountId) : null;
+        if (owner) {
+          this.mergeNote(owner, note);
+          return;
+        }
+        if (signed) {
+          this.mergeNote(signed, note);
+          return;
+        }
+        keep.push(note);
+      });
+      this.db.quickNotes = keep;
+    }
+
+    readArchive() {
+      try {
+        const saved = JSON.parse(this.storage.getItem(NOTES_KEY) || "null");
+        if (!saved || typeof saved !== "object" || !saved.byAccount || typeof saved.byAccount !== "object") return {};
+        return saved.byAccount;
+      } catch (e) {
+        return {};
+      }
+    }
+
+    restoreArchive() {
+      const book = this.readArchive();
+      this.db.accounts.forEach((account) => {
+        const saved = book[account.id];
+        if (!Array.isArray(saved)) return;
+        saved.forEach((note) => this.mergeNote(account, note));
+      });
+    }
+
+    archiveNotes() {
+      const book = this.readArchive();
+      this.db.accounts.forEach((account) => {
+        const current = Array.isArray(account.notes) ? account.notes : [];
+        book[account.id] = current.filter((note) => note && note.body && !this.droppedNotes.has(note.id));
+        account.notes = book[account.id];
+      });
+      try { this.storage.setItem(NOTES_KEY, JSON.stringify({ byAccount: book })); } catch (e) { /* the table file still has the accounts */ }
+    }
+
+    save(localOnly) {
       if (this.accountToken) this.storage.setItem(ACCOUNT_KEY, this.accountToken);
+      this.archiveNotes();
       try { this.storage.setItem(DB_KEY, JSON.stringify(this.db)); } catch (e) { /* the phone keeps what it can */ }
+      const slice = this.shareSlice || (this.table ? this.exportSlice() : null);
+      this.shareSlice = null;
+      if (!localOnly && slice && typeof this.afterSave === "function") this.afterSave(slice);
+    }
+
+    codeTaken(code) {
+      const table = this.db.tables.find((item) => item.code === code);
+      if (!table) return false;
+      return this.db.seats.some((item) => item.tableId === table.id && !item.removed);
+    }
+
+    removeTable(id) {
+      const seatIds = new Set(this.db.seats.filter((item) => item.tableId === id).map((item) => item.id));
+      const listingIds = new Set(this.db.listings.filter((item) => item.tableId === id).map((item) => item.id));
+      this.db.tables = this.db.tables.filter((item) => item.id !== id);
+      for (const key of ["seats", "ownership", "shares", "contracts", "listings", "offers", "agreements", "messages"]) {
+        this.db[key] = this.db[key].filter((item) => item.tableId !== id);
+      }
+      this.db.passes = this.db.passes.filter((item) => !seatIds.has(item.playerId) && !listingIds.has(item.listingId));
+    }
+
+    dropTable() {
+      const table = this.table;
+      this.seatId = null;
+      this.playing = false;
+      this.storage.removeItem(SEAT_KEY);
+      if (table) this.removeTable(table.id);
+      this.save(true);
+    }
+
+    exportSlice(tableId) {
+      const table = tableId ? this.db.tables.find((item) => item.id === tableId) : this.table;
+      if (!table) return null;
+      const id = table.id;
+      const pick = (rows) => rows.filter((item) => item.tableId === id);
+      const seats = pick(this.db.seats);
+      const listings = pick(this.db.listings);
+      const seatIds = new Set(seats.map((item) => item.id));
+      const listingIds = new Set(listings.map((item) => item.id));
+      return JSON.parse(JSON.stringify({
+        table,
+        seats,
+        ownership: pick(this.db.ownership),
+        shares: pick(this.db.shares),
+        contracts: pick(this.db.contracts),
+        listings,
+        offers: pick(this.db.offers),
+        agreements: pick(this.db.agreements),
+        messages: pick(this.db.messages),
+        passes: this.db.passes.filter((item) => seatIds.has(item.playerId) || listingIds.has(item.listingId)),
+      }));
+    }
+
+    installSlice(slice) {
+      if (!slice || !slice.table || !slice.table.id) return;
+      const id = slice.table.id;
+      const oldSeats = new Set(this.db.seats.filter((item) => item.tableId === id).map((item) => item.id));
+      const oldListings = new Set(this.db.listings.filter((item) => item.tableId === id).map((item) => item.id));
+      const drop = (rows) => (rows || []).filter((item) => item.tableId !== id);
+      this.db.tables = this.db.tables.filter((item) => item.id !== id && item.code !== slice.table.code);
+      this.db.tables.push(slice.table);
+      this.db.seats = drop(this.db.seats).concat(slice.seats || []);
+      this.db.ownership = drop(this.db.ownership).concat(slice.ownership || []);
+      this.db.shares = drop(this.db.shares).concat(slice.shares || []);
+      this.db.contracts = drop(this.db.contracts).concat(slice.contracts || []);
+      this.db.listings = drop(this.db.listings).concat(slice.listings || []);
+      this.db.offers = drop(this.db.offers).concat(slice.offers || []);
+      this.db.agreements = drop(this.db.agreements).concat(slice.agreements || []);
+      this.db.messages = drop(this.db.messages).concat(slice.messages || []);
+      this.db.passes = this.db.passes.filter((item) => !oldSeats.has(item.playerId) && !oldListings.has(item.listingId)).concat(slice.passes || []);
+      if (this.seatId && !this.me) {
+        this.seatId = null;
+        this.playing = false;
+        this.storage.removeItem(SEAT_KEY);
+      }
+      this.save(true);
     }
   }
 

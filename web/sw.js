@@ -1,9 +1,10 @@
-const CACHE = "monopoly-contract-2";
+const CACHE = "monopoly-contract-15";
 const FILES = [
   "./",
   "index.html",
   "styles.css",
   "game.js",
+  "sync.js",
   "app.js",
   "manifest.webmanifest",
   "icon-180.png",
@@ -22,6 +23,28 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const path = new URL(event.request.url).pathname;
+  if (path.indexOf("/api/") !== -1) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+  if (event.request.mode === "navigate") {
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE);
+      try {
+        const response = await fetch(event.request);
+        const type = (response.headers.get("content-type") || "").toLowerCase();
+        if (response.ok && type.indexOf("text/html") !== -1) {
+          cache.put("./", response.clone());
+          return response;
+        }
+      } catch (error) { /* use the saved game page */ }
+      const home = (await cache.match("./")) || (await cache.match("index.html"));
+      if (home) return home;
+      return fetch("./");
+    })());
+    return;
+  }
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
