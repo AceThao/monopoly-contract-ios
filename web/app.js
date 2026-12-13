@@ -74,6 +74,7 @@
       deletingNoteId: null,
       unsendId: null,
       endingId: null,
+      deleteId: null,
       noteDrafts: {},
       privateWith: "",
       draft: "",
@@ -413,8 +414,8 @@
     return el("div", { class: "card" },
       labeled("Username", textInput("gate-username", ui.username, (value) => { ui.username = value; rememberLogin(); }, { autocapitalize: "none", autocomplete: "username" })),
       labeled("Password", textInput("gate-password", ui.password, (value) => { ui.password = value; rememberLogin(); }, { type: "password", autocomplete: "current-password" })),
-      green("Create account", () => { rememberLogin(); run(() => store.register(ui.username, ui.password)); render(); }),
-      ghost("Sign in", () => { rememberLogin(); run(() => store.login(ui.username, ui.password)); render(); })
+      green("Sign in", () => { rememberLogin(); run(() => store.login(ui.username, ui.password)); render(); }),
+      ghost("Create account", () => { rememberLogin(); run(() => store.register(ui.username, ui.password)); render(); })
     );
   }
 
@@ -560,7 +561,14 @@
           el("button", { class: "link danger", text: "Leave game", onclick: () => { ui.confirmLeave = true; render(); } })
         )
       ),
-      el("div", { class: "scroller" }, el("div", { class: "people" }, store.seated.map((seat) => el("div", { class: "row" }, dot(seat.color), el("span", { class: "name", text: seat.displayName })))))
+      el("div", { class: "scroller" }, el("div", { class: "people" }, store.seated.map((seat) => {
+        const self = seat.id === store.me.id;
+        return el("button", {
+          class: "row person-link",
+          disabled: self,
+          onclick: () => { if (!self) openPrivateChat(seat.id); },
+        }, dot(seat.color), el("span", { class: "name", text: seat.displayName }));
+      })))
     );
   }
 
@@ -866,11 +874,26 @@
         el("div", { class: "contract-main" },
           propertyLines(contract.propertyIds),
           el("p", { text: "From " + contract.obligorName }),
-          green("Accept", () => {
-            run(() => store.acceptContract(contract.id));
-            store.banner = "Offer accepted.";
-            render();
-          })
+          el("div", { class: "btn-row" },
+            green("Accept", () => {
+              run(() => store.acceptContract(contract.id));
+              store.banner = "Offer accepted.";
+              render();
+            }),
+            ghost("Decline", () => {
+              run(() => store.denyContract(contract.id));
+              store.banner = "Offer denied.";
+              render();
+            }),
+            ghost("Counter", () => openNote({
+              propertyIds: contract.propertyIds.slice(),
+              recipientId: contract.obligorId,
+              draft: contract.body,
+              priorId: contract.id,
+              queuedAllowed: false,
+              existingId: null,
+            }))
+          )
         ),
         contractColumns(contract, true)
       ))
@@ -886,8 +909,9 @@
         el("div", { class: "contract-main" },
           propertyLines(contract.propertyIds),
           el("p", { text: contract.obligorName + " and " + (contract.recipientName || "the other player") }),
-          store.otherEnd(contract) && !store.myEnd(contract) ? el("p", { text: "The other player wants to exterminate this contract." }) : null,
-          store.myEnd(contract) ? el("p", { text: "Waiting for the other player." }) : null
+          store.otherDelete(contract) && !store.myDelete(contract) ? el("p", { text: "The other player wants to delete this contract." }) : null,
+          store.myDelete(contract) ? el("p", { text: "Waiting for the other player to delete." }) : null,
+          ghost("Delete", () => { ui.tabState.deleteId = contract.id; render(); })
         ),
         contractColumns(contract)
       ))
@@ -900,10 +924,10 @@
     const messages = store.messages(group ? null : state.privateWith);
     return el("div", { class: "chat" },
       el("div", { class: "chat-head" },
-        el("h1", { class: "h2", text: "Chat" }),
+        el("h1", { class: "h2", text: group ? "Table chat" : "Private with " + ((store.db.seats.find((seat) => seat.id === state.privateWith) || {}).displayName || "player") }),
         el("button", {
           class: "link",
-          text: "Group",
+          text: "Table",
           style: (group ? "color:#143d32" : "color:#5e584f") + ";font-size:15px",
           onclick: () => {
             state.privateWith = "";
@@ -943,6 +967,17 @@
         }, "chat-send")
       )
     );
+  }
+
+  function openPrivateChat(seatId) {
+    if (ui.tab !== "chat") {
+      ui.tab = "chat";
+      ui.tabState = freshTabState();
+    }
+    ui.tabState.privateWith = seatId;
+    ui.lastChatCount = -1;
+    store.markChat(false, seatId);
+    render();
   }
 
   function tabSheets() {
@@ -1385,6 +1420,24 @@
         }],
         ["Keep", false, () => { ui.tabState.unsendId = null; render(); }],
       ], () => { ui.tabState.unsendId = null; render(); });
+    }
+    if (ui.tabState.deleteId) {
+      const contract = store.db.contracts.find((item) => item.id === ui.tabState.deleteId);
+      return dialog("Delete this contract? It stays until the other player deletes it too.", contract ? contract.body : "", [
+        ["Delete", true, () => {
+          if (contract) {
+            try {
+              const result = store.deleteAgreement(contract.id);
+              store.banner = result === "removed" ? "Contract deleted." : "Waiting for the other player to delete.";
+            } catch (error) {
+              store.banner = error.message;
+            }
+          }
+          ui.tabState.deleteId = null;
+          render();
+        }],
+        ["Keep", false, () => { ui.tabState.deleteId = null; render(); }],
+      ], () => { ui.tabState.deleteId = null; render(); });
     }
     if (ui.tabState.endingId) {
       const contract = store.db.contracts.find((item) => item.id === ui.tabState.endingId);

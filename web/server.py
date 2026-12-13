@@ -130,6 +130,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not payload:
             self.send_json(404, {"error": "No table uses that code."})
             return
+        payload["slice"] = public_slice(payload["slice"])
         self.send_json(200, payload)
 
     def do_PUT(self):
@@ -191,6 +192,7 @@ def public_slice(slice_):
     shared = dict(slice_)
     shared.pop("accounts", None)
     shared.pop("seen", None)
+    shared.pop("quickNotes", None)
     return shared
 
 

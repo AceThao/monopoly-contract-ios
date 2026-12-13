@@ -214,6 +214,7 @@
   const SEAT_KEY = "monopolyContractSeat";
   const ACCOUNT_KEY = "monopolyContractAccount";
   const DB_KEY = "monopolyContractTable";
+  const NOTES_KEY = "monopolyContractNotes";
 
   class GameStore {
     constructor(storage) {
@@ -223,6 +224,7 @@
       this.seatId = null;
       this.playing = false;
       this.banner = null;
+      this.droppedNotes = new Set();
       this.load();
       this.accountToken = this.storage.getItem(ACCOUNT_KEY);
       this.seatId = this.storage.getItem(SEAT_KEY);
@@ -274,6 +276,7 @@
         throw new GameError("That username or password is wrong.");
       }
       this.accountToken = found.token;
+      this.adoptSharedNotes();
       this.save();
     }
 
@@ -312,15 +315,15 @@
       const index = this.accountIndex();
       if (!this.account || index < 0) throw new GameError("That quick note is not yours.");
       const before = this.db.accounts[index].notes.length;
+      this.droppedNotes.add(id);
       this.db.accounts[index].notes = this.db.accounts[index].notes.filter((item) => item.id !== id);
       if (this.db.accounts[index].notes.length === before) throw new GameError("That quick note is not yours.");
       this.save();
     }
 
     tableNotes() {
-      if (!this.me) return [];
-      if (!Array.isArray(this.db.quickNotes)) this.db.quickNotes = [];
-      return this.db.quickNotes.filter((item) => item.tableId === this.me.tableId);
+      if (!this.account || !Array.isArray(this.account.notes)) return [];
+      return this.account.notes.filter((item) => item && item.body);
     }
 
     notesOnContract(contractId) {
@@ -328,26 +331,28 @@
     }
 
     saveTableNote(id, body, contractIds) {
-      if (!this.me) throw new GameError("Join a table first.");
+      if (!this.account) throw new GameError("Sign in to keep a quick note.");
       const text = this.cleanNote(body);
-      if (!Array.isArray(this.db.quickNotes)) this.db.quickNotes = [];
+      if (!Array.isArray(this.account.notes)) this.account.notes = [];
       const allowed = new Set(this.visibleContracts().map((item) => item.id));
       const ids = [];
       (contractIds || []).forEach((item) => {
         if (allowed.has(item) && !ids.includes(item)) ids.push(item);
       });
       if (id) {
-        const note = this.db.quickNotes.find((item) => item.id === id && item.tableId === this.me.tableId);
+        const note = this.account.notes.find((item) => item.id === id);
         if (!note) throw new GameError("That quick note is not yours.");
         note.body = text;
         note.contractIds = ids;
+        note.accountId = this.account.id;
         note.updatedAt = nowIso();
       } else {
-        this.db.quickNotes.push({
+        this.account.notes.unshift({
           id: uuid(),
-          tableId: this.me.tableId,
+          accountId: this.account.id,
           body: text,
           contractIds: ids,
+          listingIds: [],
           createdAt: nowIso(),
           updatedAt: nowIso(),
         });
@@ -379,19 +384,47 @@
     }
 
     noteOnThisTable(id) {
-      if (!this.me) throw new GameError("Join a table first.");
+      if (!this.account) throw new GameError("Sign in to keep a quick note.");
       const note = this.tableNotes().find((item) => item.id === id);
       if (!note) throw new GameError("That quick note is not yours.");
       return note;
     }
 
     deleteTableNote(id) {
-      if (!this.me) throw new GameError("That quick note is not yours.");
-      if (!Array.isArray(this.db.quickNotes)) this.db.quickNotes = [];
-      const before = this.db.quickNotes.length;
-      this.db.quickNotes = this.db.quickNotes.filter((item) => !(item.id === id && item.tableId === this.me.tableId));
-      if (this.db.quickNotes.length === before) throw new GameError("That quick note is not yours.");
+      if (!this.account) throw new GameError("That quick note is not yours.");
+      if (!Array.isArray(this.account.notes)) this.account.notes = [];
+      const before = this.account.notes.length;
+      this.droppedNotes.add(id);
+      this.account.notes = this.account.notes.filter((item) => item.id !== id);
+      if (this.account.notes.length === before) throw new GameError("That quick note is not yours.");
       this.save();
+    }
+
+    deleteAgreement(id) {
+      if (!this.me) throw new GameError("Contract not found");
+      const index = this.db.contracts.findIndex((item) => item.id === id && item.active);
+      if (index < 0) throw new GameError("Contract not found");
+      const row = this.db.contracts[index];
+      if (!row.accepted) throw new GameError("Only an agreed contract can be deleted");
+      if (row.obligorId !== this.me.id && row.recipientId !== this.me.id) {
+        throw new GameError("Only the two players on this contract can delete it");
+      }
+      if (row.obligorId === this.me.id) row.obligorDelete = true;
+      else row.recipientDelete = true;
+      const removed = row.obligorDelete && row.recipientDelete;
+      if (removed) row.active = false;
+      this.save();
+      return removed ? "removed" : "waiting";
+    }
+
+    myDelete(contract) {
+      if (!this.me || !contract) return false;
+      return contract.obligorId === this.me.id ? !!contract.obligorDelete : !!contract.recipientDelete;
+    }
+
+    otherDelete(contract) {
+      if (!this.me || !contract) return false;
+      return contract.obligorId === this.me.id ? !!contract.recipientDelete : !!contract.obligorDelete;
     }
 
     createTable(raw, rawName) {
@@ -1272,11 +1305,91 @@
           if (!Array.isArray(saved[key])) saved[key] = [];
         }
         this.db = saved;
+        this.restoreArchive();
+        this.adoptSharedNotes();
+        this.archiveNotes();
+        try { this.storage.setItem(DB_KEY, JSON.stringify(this.db)); } catch (e) { /* keep the notes even if the table file is full */ }
       } catch (e) { /* a bad save starts a fresh table */ }
+    }
+
+    mergeNote(account, note) {
+      if (!account || !note || !note.body) return;
+      if (!Array.isArray(account.notes)) account.notes = [];
+      const found = account.notes.find((item) => item.id === note.id) || account.notes.find((item) => item.body === note.body);
+      const contractIds = Array.isArray(note.contractIds) ? note.contractIds.slice() : [];
+      const listingIds = Array.isArray(note.listingIds) ? note.listingIds.slice() : [];
+      if (!found) {
+        account.notes.push({
+          id: note.id || uuid(),
+          accountId: account.id,
+          body: note.body,
+          contractIds,
+          listingIds,
+          createdAt: note.createdAt || nowIso(),
+          updatedAt: note.updatedAt || nowIso(),
+        });
+        return;
+      }
+      found.accountId = account.id;
+      if (!Array.isArray(found.contractIds)) found.contractIds = [];
+      contractIds.forEach((item) => { if (!found.contractIds.includes(item)) found.contractIds.push(item); });
+      if (!Array.isArray(found.listingIds)) found.listingIds = [];
+      listingIds.forEach((item) => { if (!found.listingIds.includes(item)) found.listingIds.push(item); });
+    }
+
+    adoptSharedNotes() {
+      const token = this.accountToken || this.storage.getItem(ACCOUNT_KEY);
+      const signed = token ? this.db.accounts.find((item) => item.token === token) : null;
+      const notes = Array.isArray(this.db.quickNotes) ? this.db.quickNotes.slice() : [];
+      const keep = [];
+      notes.forEach((note) => {
+        if (!note || typeof note !== "object" || !note.body) return;
+        const owner = note.accountId ? this.db.accounts.find((item) => item.id === note.accountId) : null;
+        if (owner) {
+          this.mergeNote(owner, note);
+          return;
+        }
+        if (signed) {
+          this.mergeNote(signed, note);
+          return;
+        }
+        keep.push(note);
+      });
+      this.db.quickNotes = keep;
+    }
+
+    readArchive() {
+      try {
+        const saved = JSON.parse(this.storage.getItem(NOTES_KEY) || "null");
+        if (!saved || typeof saved !== "object" || !saved.byAccount || typeof saved.byAccount !== "object") return {};
+        return saved.byAccount;
+      } catch (e) {
+        return {};
+      }
+    }
+
+    restoreArchive() {
+      const book = this.readArchive();
+      this.db.accounts.forEach((account) => {
+        const saved = book[account.id];
+        if (!Array.isArray(saved)) return;
+        saved.forEach((note) => this.mergeNote(account, note));
+      });
+    }
+
+    archiveNotes() {
+      const book = this.readArchive();
+      this.db.accounts.forEach((account) => {
+        const current = Array.isArray(account.notes) ? account.notes : [];
+        book[account.id] = current.filter((note) => note && note.body && !this.droppedNotes.has(note.id));
+        account.notes = book[account.id];
+      });
+      try { this.storage.setItem(NOTES_KEY, JSON.stringify({ byAccount: book })); } catch (e) { /* the table file still has the accounts */ }
     }
 
     save(localOnly) {
       if (this.accountToken) this.storage.setItem(ACCOUNT_KEY, this.accountToken);
+      this.archiveNotes();
       try { this.storage.setItem(DB_KEY, JSON.stringify(this.db)); } catch (e) { /* the phone keeps what it can */ }
       const slice = this.shareSlice || (this.table ? this.exportSlice() : null);
       this.shareSlice = null;
@@ -1328,7 +1441,6 @@
         agreements: pick(this.db.agreements),
         messages: pick(this.db.messages),
         passes: this.db.passes.filter((item) => seatIds.has(item.playerId) || listingIds.has(item.listingId)),
-        quickNotes: pick(this.db.quickNotes || []),
       }));
     }
 
@@ -1349,8 +1461,6 @@
       this.db.agreements = drop(this.db.agreements).concat(slice.agreements || []);
       this.db.messages = drop(this.db.messages).concat(slice.messages || []);
       this.db.passes = this.db.passes.filter((item) => !oldSeats.has(item.playerId) && !oldListings.has(item.listingId)).concat(slice.passes || []);
-      if (!Array.isArray(this.db.quickNotes)) this.db.quickNotes = [];
-      this.db.quickNotes = this.db.quickNotes.filter((item) => item.tableId !== id).concat(slice.quickNotes || []);
       if (this.seatId && !this.me) {
         this.seatId = null;
         this.playing = false;

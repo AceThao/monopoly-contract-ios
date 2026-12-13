@@ -417,29 +417,31 @@ function owner(store, propertyId) {
   store.addPlayer("Bea", "blue");
   store.sendContract(["boardwalk"], seat(store, "Bea").id, "Deal", false, null);
   const contract = store.visibleContracts()[0];
+  store.register("Ada", "secret1");
   store.saveTableNote(null, "Pay Friday", [contract.id]);
   store.sendContract(["park_place"], seat(store, "Bea").id, "Other", false, null);
   const other = store.visibleContracts().find((item) => item.body === "Other");
-  const note = store.tableNotes()[0];
+  const note = store.tableNotes().find((item) => item.body === "Pay Friday");
   store.saveTableNote(note.id, "Pay Friday", [contract.id, other.id]);
   assert.equal(store.notesOnContract(contract.id)[0].body, "Pay Friday");
   assert.equal(store.notesOnContract(other.id)[0].id, note.id);
   const slice = store.exportSlice();
-  assert.equal(slice.quickNotes.length, 1);
+  assert.equal(slice.quickNotes, undefined);
   assert.equal(slice.accounts, undefined);
   const guest = new GameStore(memoryStorage());
   guest.installSlice(slice);
-  assert.equal(guest.db.quickNotes[0].contractIds.length, 2);
-  assert.equal(guest.db.accounts.length, 0);
+  guest.register("Bea", "secret2");
+  assert.equal(guest.tableNotes().length, 0);
+  assert.equal(store.tableNotes().some((item) => item.body === "Pay Friday"), true);
   store.deleteTableNote(note.id);
-  assert.equal(store.tableNotes().length, 0);
-  assert.equal(store.db.accounts.length, 0);
+  assert.equal(store.tableNotes().some((item) => item.id === note.id), false);
 }
 
 {
   const store = new GameStore(memoryStorage());
   store.createTable("pin1", "Ada");
   store.addPlayer("Bea", "blue");
+  store.register("Ada", "secret1");
   store.sendContract(["boardwalk"], seat(store, "Bea").id, "Deal", false, null);
   const contract = store.visibleContracts()[0];
   store.saveTableNote(null, "Pay Friday", []);
@@ -451,9 +453,57 @@ function owner(store, propertyId) {
   store.attachListingNote(note.id, listing.id);
   assert.equal(store.notesOnListing(listing.id)[0].id, note.id);
   assert.equal(store.notesOnContract(contract.id).length, 1);
+  const slice = store.exportSlice();
+  assert.equal(slice.quickNotes, undefined);
   const guest = new GameStore(memoryStorage());
-  guest.installSlice(store.exportSlice());
-  assert.equal(guest.db.quickNotes[0].listingIds.length, 1);
+  guest.register("Bea", "secret2");
+  guest.installSlice(slice);
+  assert.equal(guest.tableNotes().length, 0);
+  assert.equal(store.notesOnListing(listing.id)[0].body, "Pay Friday");
+}
+
+{
+  const storage = memoryStorage();
+  storage.setItem("monopolyContractAccount", "tok");
+  storage.setItem("monopolyContractTable", JSON.stringify({
+    accounts: [{ id: "a1", username: "Ada", usernameKey: "ada", passwordHash: "hash", token: "tok", notes: [{ id: "n1", body: "saved note" }] }],
+    quickNotes: [{ id: "q1", tableId: "t1", body: "Pay Friday", contractIds: ["c1"] }],
+    tables: [], seats: [], ownership: [], shares: [], contracts: [], listings: [], offers: [], agreements: [], messages: [], passes: [],
+    seen: { receiving: {}, chat: {} },
+  }));
+  storage.setItem("monopolyContractLogin", JSON.stringify({ username: "Ada", password: "secret" }));
+  const kept = new GameStore(storage);
+  assert.equal(kept.account.username, "Ada");
+  assert.equal(kept.account.notes.some((item) => item.body === "saved note"), true);
+  assert.equal(kept.account.notes.some((item) => item.body === "Pay Friday"), true);
+  kept.installSlice({
+    table: { id: "t1", code: "NOTE" },
+    seats: [],
+    quickNotes: [{ id: "q2", body: "Not yours" }],
+    contracts: [],
+  });
+  assert.equal(kept.account.notes.some((item) => item.body === "Pay Friday"), true);
+  assert.equal(kept.account.notes.some((item) => item.body === "saved note"), true);
+  assert.equal(kept.tableNotes().some((item) => item.body === "Not yours"), false);
+  assert.equal(JSON.parse(storage.getItem("monopolyContractLogin")).username, "Ada");
+}
+
+{
+  const store = new GameStore(memoryStorage());
+  store.createTable("del1", "Ada");
+  store.addPlayer("Bea", "blue");
+  const ada = store.me.id;
+  const bea = seat(store, "Bea").id;
+  store.sendContract(["boardwalk"], bea, "Keep it", false, null);
+  store.useSeat(bea);
+  const contract = store.visibleContracts()[0];
+  store.acceptContract(contract.id);
+  assert.equal(store.deleteAgreement(contract.id), "waiting");
+  assert.equal(contract.active, true);
+  store.useSeat(ada);
+  assert.equal(store.otherDelete(contract), true);
+  assert.equal(store.deleteAgreement(contract.id), "removed");
+  assert.equal(contract.active, false);
 }
 
 console.log("game rules ok");

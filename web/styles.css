@@ -95,6 +95,8 @@ textarea { min-height: 88px; resize: vertical; }
 .stack { display: flex; flex-direction: column; gap: 8px; }
 .scroller { overflow-x: auto; }
 .people { display: flex; gap: 12px; width: max-content; }
+.person-link { border: 0; background: transparent; padding: 4px 0; }
+.person-link:disabled { opacity: 1; }
 .name { font-size: 15px; font-weight: 600; white-space: nowrap; }
 .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid #fff; flex: none; }
 .bar { width: 8px; height: 22px; border-radius: 3px; flex: none; }
